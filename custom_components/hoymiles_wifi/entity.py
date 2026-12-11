@@ -12,6 +12,7 @@ from homeassistant.components.button import ButtonEntity
 from homeassistant.components.number import NumberEntity
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import Entity, EntityDescription
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -125,21 +126,44 @@ class HoymilesEntity(Entity):
                     )
                     device_name = "Inverter"
 
-        device_info = DeviceInfo(
+        via_dtu = (
+            not self.entity_description.is_dtu_sensor
+            and "meter" not in self.entity_description.key
+        )
+        dtu_identifier = (DOMAIN, dtu_serial_number)
+        legacy_parent = {}
+        self._dtu_identifier = None
+        if via_dtu:
+            if hasattr(dr.DeviceRegistry, "async_get_device_by_identifier"):
+                self._dtu_identifier = dtu_identifier
+            else:
+                legacy_parent = {"via_device": dtu_identifier}
+
+        self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, serial_number)},
             name=f"{device_name} {serial_number_upper}",
             manufacturer="Hoymiles",
             serial_number=serial_number_upper,
             model=device_model,
+            **legacy_parent,
         )
 
-        if (
-            not self.entity_description.is_dtu_sensor
-            and "meter" not in self.entity_description.key
-        ):
-            device_info["via_device"] = (DOMAIN, dtu_serial_number)
-
-        self._attr_device_info = device_info
+    @property
+    def device_info(self) -> DeviceInfo:
+        """Return device information with the registered DTU as its parent."""
+        device_info = self._attr_device_info
+        # The platform supplies hass before it reads device_info to register the device.
+        if self._dtu_identifier is not None and self.hass is not None:
+            registry = dr.async_get(self.hass)
+            if parent := registry.async_get_device_by_identifier(
+                self._dtu_identifier, self._config_entry.entry_id
+            ):
+                if isinstance(device_info, dict):
+                    # HA 2026.8 through 2026.10 use a TypedDict with via_device_id.
+                    device_info["via_device_id"] = parent.id
+                else:
+                    device_info.via_device_id = parent.id
+        return device_info
 
 
 def get_hoymiles_entity_unique_id(entry_id: str, description: EntityDescription) -> str:

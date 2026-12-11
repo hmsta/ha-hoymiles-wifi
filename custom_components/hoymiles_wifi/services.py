@@ -68,13 +68,31 @@ async def async_handle_set_bms_mode(call: ServiceCall):
         if not time_periods:
             raise ValueError("Invalid time periods!")
 
+    # Old automation targets can refer to a device that Home Assistant split
+    # into one device per config entry.
+    if get_split_devices := getattr(
+        device_registry, "async_get_devices_for_composite_device_id", None
+    ):
+        device_ids = [
+            resolved_id
+            for device_id in device_ids
+            for resolved_id in (
+                [device.id for device in get_split_devices(device_id)] or [device_id]
+            )
+        ]
+
     for device_id in device_ids:
         device = device_registry.async_get(device_id)
         if not device:
             _LOGGER.error(f"Device {device_id} not found in registry")
             continue
 
-        for entry_id in device.config_entries:
+        entry_ids = (
+            (device.config_entry_id,)
+            if hasattr(device, "config_entry_id")
+            else device.config_entries
+        )
+        for entry_id in entry_ids:
             hass_data = hass.data[DOMAIN].get(entry_id)
             if not hass_data:
                 continue

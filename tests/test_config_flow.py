@@ -28,6 +28,7 @@ from custom_components.hoymiles_wifi.const import (
     DEFAULT_METER_ENERGY_CONSISTENCY_TOLERANCE,
     DEFAULT_TIMEOUT_SECONDS,
     DEFAULT_UPDATE_INTERVAL_SECONDS,
+    HASS_DATA_COORDINATOR,
     METER_TYPE_AUTO,
     METER_TYPE_THREE_PHASE,
 )
@@ -51,6 +52,8 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from hoymiles_wifi.protobuf import (
     RealDataNew_pb2,
 )
+
+from tests import device_owner_ids, get_device
 
 DTU_TEST_HOST = "DTUBI-123456789101.lan"
 
@@ -943,13 +946,13 @@ async def test_reconfigure_cross_swap_preserves_both_registry_entities(
     device_a = device_registry.async_get_or_create(
         config_entry_id=entry_x.entry_id,
         identifiers={(DOMAIN, INVERTER_A_SERIAL_NUMBER)},
-        via_device=(DOMAIN, DTU_TEST_SERIAL_NUMBER),
     )
     device_b = device_registry.async_get_or_create(
         config_entry_id=entry_y.entry_id,
         identifiers={(DOMAIN, INVERTER_B_SERIAL_NUMBER)},
-        via_device=(DOMAIN, DTU_SECOND_TEST_SERIAL_NUMBER),
     )
+    device_registry.async_update_device(device_a.id, via_device_id=dtu_x_device.id)
+    device_registry.async_update_device(device_b.id, via_device_id=dtu_y_device.id)
     registry = er.async_get(hass)
     entity_a = registry.async_get_or_create(
         "sensor",
@@ -1079,8 +1082,8 @@ async def test_reconfigure_cross_swap_preserves_both_registry_entities(
     assert registry.async_get(entity_b.entity_id).unique_id == (
         f"hoymiles_{entry_x.entry_id}_{INVERTER_B_SERIAL_NUMBER}_ac_active_power"
     )
-    assert device_registry.async_get(device_a.id).config_entries == {entry_y.entry_id}
-    assert device_registry.async_get(device_b.id).config_entries == {entry_x.entry_id}
+    assert device_owner_ids(device_registry.async_get(device_a.id)) == {entry_y.entry_id}
+    assert device_owner_ids(device_registry.async_get(device_b.id)) == {entry_x.entry_id}
     assert device_registry.async_get(device_a.id).via_device_id == dtu_y_device.id
     assert device_registry.async_get(device_b.id).via_device_id == dtu_x_device.id
     for button_entity in button_entities:
@@ -1127,6 +1130,11 @@ async def test_reconfigure_move_reactivates_transferred_entities(
             for port_number in range(1, 5)
         ],
     )
+    real_data = RealDataNew_pb2.RealDataNewReqDTO()
+    for serial in (INVERTER_A_SERIAL_NUMBER, INVERTER_B_SERIAL_NUMBER):
+        inverter = real_data.sgs_data.add(serial_number=int(serial, 16))
+        inverter.active_power = 1000
+        inverter.link_status = 1
 
     with (
         patch(
@@ -1137,11 +1145,15 @@ async def test_reconfigure_move_reactivates_transferred_entities(
             "custom_components.hoymiles_wifi.HoymilesRealDataUpdateCoordinator.schedule_startup_refresh"
         ),
         patch(
-            "custom_components.hoymiles_wifi.HoymilesConfigUpdateCoordinator.async_config_entry_first_refresh",
+            "custom_components.hoymiles_wifi.coordinator._async_get_complete_real_data_new",
+            new=AsyncMock(return_value=real_data),
+        ),
+        patch(
+            "custom_components.hoymiles_wifi.HoymilesConfigUpdateCoordinator.async_refresh",
             new=AsyncMock(),
         ),
         patch(
-            "custom_components.hoymiles_wifi.HoymilesAppInfoUpdateCoordinator.async_config_entry_first_refresh",
+            "custom_components.hoymiles_wifi.HoymilesAppInfoUpdateCoordinator.async_refresh",
             new=AsyncMock(),
         ),
         patch(
@@ -1151,12 +1163,21 @@ async def test_reconfigure_move_reactivates_transferred_entities(
         assert await hass.config_entries.async_setup(old_entry.entry_id)
         if target_entry.state is config_entries.ConfigEntryState.NOT_LOADED:
             assert await hass.config_entries.async_setup(target_entry.entry_id)
+        await hass.data[DOMAIN][old_entry.entry_id][HASS_DATA_COORDINATOR].async_refresh()
         await hass.async_block_till_done()
 
         moved_entity_id = f"sensor.inverter_{INVERTER_A_SERIAL_NUMBER}_ac_power"
         moved_state = hass.states.get(moved_entity_id)
         assert moved_state is not None
         assert moved_state.state != STATE_UNAVAILABLE
+        device_registry = dr.async_get(hass)
+        original_device = get_device(
+            device_registry, (DOMAIN, INVERTER_A_SERIAL_NUMBER), old_entry.entry_id
+        )
+        old_dtu_device = get_device(
+            device_registry, (DOMAIN, DTU_TEST_SERIAL_NUMBER), old_entry.entry_id
+        )
+        assert original_device.via_device_id == old_dtu_device.id
 
         flow = await hass.config_entries.flow.async_init(
             DOMAIN,
@@ -1198,6 +1219,7 @@ async def test_reconfigure_move_reactivates_transferred_entities(
             result = await hass.config_entries.flow.async_configure(
                 flow["flow_id"], MOCK_DATA_STEP
             )
+        await hass.data[DOMAIN][target_entry.entry_id][HASS_DATA_COORDINATOR].async_refresh()
         await hass.async_block_till_done()
 
     assert result["reason"] == "reconfigure_successful"
@@ -1232,15 +1254,20 @@ async def test_reconfigure_move_reactivates_transferred_entities(
         for entity_entry in moved_registry_entries
     )
 
-    device_registry = dr.async_get(hass)
-    moved_device = device_registry.async_get_device(
-        identifiers={(DOMAIN, INVERTER_A_SERIAL_NUMBER)}
+    moved_device = get_device(
+        device_registry, (DOMAIN, INVERTER_A_SERIAL_NUMBER), target_entry.entry_id
     )
-    target_dtu_device = device_registry.async_get_device(
-        identifiers={(DOMAIN, DTU_SECOND_TEST_SERIAL_NUMBER)}
+    target_dtu_device = get_device(
+        device_registry, (DOMAIN, DTU_SECOND_TEST_SERIAL_NUMBER), target_entry.entry_id
     )
-    assert moved_device.config_entries == {target_entry.entry_id}
+    assert device_owner_ids(moved_device) == {target_entry.entry_id}
+    assert moved_device.id == original_device.id
     assert moved_device.via_device_id == target_dtu_device.id
+    assert {"sensor", "button"} <= {
+        entry.domain
+        for entry in moved_registry_entries
+        if entry.device_id == moved_device.id
+    }
 
 
 async def test_reconfigure_does_not_move_when_previous_owner_reload_fails(

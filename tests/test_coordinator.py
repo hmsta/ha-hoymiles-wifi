@@ -32,6 +32,7 @@ from custom_components.hoymiles_wifi.sensor import (
     HoymilesDataSensorEntity,
     HoymilesEnergySensorEntity,
 )
+from tests import device_info_fields
 
 
 def _entry(entry_id: str, dtu_serial_number: str):
@@ -580,7 +581,9 @@ def test_sensor_reports_unknown_before_first_real_data_refresh() -> None:
         coordinator,
     )
 
-    assert entity.device_info["identifiers"] == {(DOMAIN, "4121a01953c8")}
+    assert device_info_fields(entity.device_info)["identifiers"] == {
+        (DOMAIN, "4121a01953c8")
+    }
     assert entity.native_value is None
 
 

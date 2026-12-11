@@ -220,6 +220,64 @@ def _repair_inverter_device_registry_entries(
 ) -> bool:
     """Link inverter devices only to their current config entry and DTU."""
     device_registry = dr.async_get(hass)
+    if not hasattr(device_registry, "async_get_device_by_identifier"):
+        return _repair_legacy_inverter_devices(
+            hass, device_registry, target_entry_id, inverter_serials
+        )
+
+    target_entry = hass.config_entries.async_get_entry(target_entry_id)
+    if target_entry is None:
+        return False
+
+    target_dtu_device = None
+    if target_dtu_serial := target_entry.data.get(CONF_DTU_SERIAL_NUMBER):
+        target_dtu_device = device_registry.async_get_device_by_identifier(
+            (DOMAIN, target_dtu_serial), target_entry_id
+        )
+
+    repaired = False
+    for serial_number in inverter_serials:
+        identifier = (DOMAIN, serial_number)
+        device_entry = device_registry.async_get_device_by_identifier(
+            identifier, target_entry_id
+        )
+        if device_entry is None:
+            # Identifiers are only unique within a config entry. A device
+            # from another integration or an ambiguous match cannot be moved.
+            previous_devices = [
+                device
+                for device in device_registry.async_get_devices(identifiers={identifier})
+                if (owner := hass.config_entries.async_get_entry(device.config_entry_id))
+                is not None
+                and owner.domain == DOMAIN
+            ]
+            if len(previous_devices) != 1:
+                continue
+            device_entry = previous_devices[0]
+
+        changes: dict[str, str] = {}
+        if device_entry.config_entry_id != target_entry_id:
+            # Home Assistant clears the previous owner's subentry on a move.
+            changes["new_config_entry_id"] = target_entry_id
+        if (
+            target_dtu_device is not None
+            and device_entry.via_device_id != target_dtu_device.id
+        ):
+            changes["via_device_id"] = target_dtu_device.id
+        if changes:
+            device_registry.async_update_device(device_entry.id, **changes)
+            repaired = True
+
+    return repaired
+
+
+def _repair_legacy_inverter_devices(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    target_entry_id: str,
+    inverter_serials: set[str],
+) -> bool:
+    """Repair ownership in the multi-config-entry registry used through HA 2026.7."""
     target_entry = hass.config_entries.async_get_entry(target_entry_id)
     target_dtu_device = None
     if target_entry is not None and (

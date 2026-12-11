@@ -22,6 +22,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from tests import device_info_fields, device_owner_ids
+
 
 DTU_SERIAL_NUMBER = "4121a01953c8"
 
@@ -65,7 +67,7 @@ def _config_entry():
 def _device_info(description: HoymilesEntityDescription):
     """Build device info for a description."""
     entity = HoymilesEntity(_config_entry(), description)
-    return entity.device_info
+    return device_info_fields(entity.device_info)
 
 
 def test_dtu_device_name_includes_serial() -> None:
@@ -86,6 +88,7 @@ def test_dtu_device_name_includes_serial() -> None:
     assert device_info["identifiers"] == {(DOMAIN, DTU_SERIAL_NUMBER)}
     assert device_info["serial_number"] == "4121A01953C8"
     assert "via_device" not in device_info
+    assert "via_device_id" not in device_info
 
 
 def test_inverter_device_name_includes_serial() -> None:
@@ -107,7 +110,34 @@ def test_inverter_device_name_includes_serial() -> None:
     assert device_info["name"] == "Inverter 1121A01A4525"
     assert device_info["identifiers"] == {(DOMAIN, inverter_serial)}
     assert device_info["serial_number"] == "1121A01A4525"
-    assert device_info["via_device"] == (DOMAIN, DTU_SERIAL_NUMBER)
+
+
+@pytest.mark.parametrize("model_name", [None, "Hybrid model"])
+async def test_inverter_device_info_links_registered_dtu(hass, model_name) -> None:
+    """Return the DTU parent using the API supported by Home Assistant."""
+    entry = MockConfigEntry(
+        domain=DOMAIN, data={CONF_DTU_SERIAL_NUMBER: DTU_SERIAL_NUMBER}
+    )
+    entry.add_to_hass(hass)
+    registry = dr.async_get(hass)
+    dtu = registry.async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={(DOMAIN, DTU_SERIAL_NUMBER)}
+    )
+    entity = HoymilesEntity(
+        entry,
+        HoymilesEntityDescription(
+            key="sgs_data[0].current", serial_number="1421a01a4525", model_name=model_name
+        ),
+    )
+    entity.hass = hass
+
+    device_info = entity.device_info
+    if not isinstance(device_info, dict):
+        assert device_info.via_device_id == dtu.id
+    elif hasattr(registry, "async_get_device_by_identifier"):
+        assert device_info["via_device_id"] == dtu.id
+    else:
+        assert device_info["via_device"] == (DOMAIN, DTU_SERIAL_NUMBER)
 
 
 def test_inverter_1421_device_uses_hms_2000d_4t_model_override() -> None:
@@ -148,6 +178,7 @@ def test_meter_device_name_includes_serial() -> None:
     assert device_info["identifiers"] == {(DOMAIN, meter_serial)}
     assert device_info["serial_number"] == "10C012931030"
     assert "via_device" not in device_info
+    assert "via_device_id" not in device_info
 
 
 def test_meter_device_uses_explicit_model_name() -> None:
@@ -283,23 +314,26 @@ async def test_transfer_repairs_stale_inverter_device_config_entry(
     device = device_registry.async_get_or_create(
         config_entry_id=old_entry.entry_id,
         identifiers={(DOMAIN, serial_number)},
-        via_device=(DOMAIN, old_entry.data[CONF_DTU_SERIAL_NUMBER]),
     )
-    device_registry.async_update_device(
-        device.id,
-        add_config_entry_id=target_entry.entry_id,
-    )
+    device_registry.async_update_device(device.id, via_device_id=old_dtu_device.id)
+    if not hasattr(device, "config_entry_id"):
+        device_registry.async_update_device(
+            device.id,
+            add_config_entry_id=target_entry.entry_id,
+        )
 
     repaired = transfer_inverter_entity_registry_entries(
         hass, target_entry.entry_id, {serial_number}
     )
 
     assert repaired is True
-    assert device_registry.async_get(device.id).config_entries == {
-        target_entry.entry_id
-    }
-    assert device_registry.async_get(device.id).via_device_id == target_dtu_device.id
-    assert device_registry.async_get(device.id).via_device_id != old_dtu_device.id
+    repaired_device = device_registry.async_get(device.id)
+    assert device_owner_ids(repaired_device) == {target_entry.entry_id}
+    assert repaired_device.via_device_id == target_dtu_device.id
+    assert repaired_device.identifiers == {(DOMAIN, serial_number)}
+    assert not transfer_inverter_entity_registry_entries(
+        hass, target_entry.entry_id, {serial_number}
+    )
 
 
 async def test_transfer_adds_owner_before_removing_stale_owner(
@@ -327,7 +361,6 @@ async def test_transfer_adds_owner_before_removing_stale_owner(
     device = device_registry.async_get_or_create(
         config_entry_id=old_entry.entry_id,
         identifiers={(DOMAIN, serial_number)},
-        via_device=(DOMAIN, old_entry.data[CONF_DTU_SERIAL_NUMBER]),
     )
 
     repaired = transfer_inverter_entity_registry_entries(
@@ -336,12 +369,19 @@ async def test_transfer_adds_owner_before_removing_stale_owner(
 
     assert repaired is True
     repaired_device = device_registry.async_get(device.id)
-    assert repaired_device.config_entries == {target_entry.entry_id}
-    assert repaired_device.config_entries_subentries == {
-        target_entry.entry_id: {None}
-    }
+    assert device_owner_ids(repaired_device) == {target_entry.entry_id}
+    if hasattr(repaired_device, "config_subentry_id"):
+        assert repaired_device.config_subentry_id is None
+    else:
+        assert repaired_device.config_entries_subentries == {
+            target_entry.entry_id: {None}
+        }
 
 
+@pytest.mark.skipif(
+    hasattr(dr.DeviceRegistry, "async_get_device_by_identifier"),
+    reason="Only the legacy registry stores a separate subentry mapping",
+)
 def test_transfer_repairs_missing_config_entry_subentry_mapping() -> None:
     """Test startup repairs the malformed ownership written by the old code."""
     serial_number = "1421a01a5294"
@@ -358,7 +398,7 @@ def test_transfer_repairs_missing_config_entry_subentry_mapping() -> None:
         via_device_id=target_dtu_device.id,
         identifiers={(DOMAIN, serial_number)},
     )
-    registry = MagicMock()
+    registry = MagicMock(spec=dr.DeviceRegistry)
     registry.devices = {}
     registry.async_get_device.side_effect = [target_dtu_device, malformed_device]
     hass = MagicMock()
@@ -409,8 +449,8 @@ async def test_transfer_repairs_stale_inverter_via_device(
     device = device_registry.async_get_or_create(
         config_entry_id=target_entry.entry_id,
         identifiers={(DOMAIN, serial_number)},
-        via_device=(DOMAIN, old_entry.data[CONF_DTU_SERIAL_NUMBER]),
     )
+    device_registry.async_update_device(device.id, via_device_id=old_dtu_device.id)
 
     repaired = transfer_inverter_entity_registry_entries(
         hass, target_entry.entry_id, {serial_number}
@@ -418,9 +458,41 @@ async def test_transfer_repairs_stale_inverter_via_device(
 
     assert repaired is True
     repaired_device = device_registry.async_get(device.id)
-    assert repaired_device.config_entries == {target_entry.entry_id}
+    assert device_owner_ids(repaired_device) == {target_entry.entry_id}
     assert repaired_device.via_device_id == target_dtu_device.id
     assert repaired_device.via_device_id != old_dtu_device.id
+
+
+@pytest.mark.skipif(
+    not hasattr(dr.DeviceRegistry, "async_get_device_by_identifier"),
+    reason="Only the single-owner registry allows identifiers shared across entries",
+)
+async def test_transfer_does_not_move_matching_device_from_another_integration(hass):
+    """Only the Hoymiles registry record can follow an inverter to its new DTU."""
+    serial = "1421a01a4525"
+    identifier = (DOMAIN, serial)
+    old_entry = MockConfigEntry(domain=DOMAIN)
+    target_entry = MockConfigEntry(
+        domain=DOMAIN, data={CONF_DTU_SERIAL_NUMBER: DTU_SERIAL_NUMBER}
+    )
+    other_entry = MockConfigEntry(domain="other_integration")
+    for entry in (old_entry, target_entry, other_entry):
+        entry.add_to_hass(hass)
+    registry = dr.async_get(hass)
+    unrelated = registry.async_get_or_create(
+        config_entry_id=other_entry.entry_id, identifiers={identifier}
+    )
+    inverter = registry.async_get_or_create(
+        config_entry_id=old_entry.entry_id, identifiers={identifier}
+    )
+    dtu = registry.async_get_or_create(
+        config_entry_id=target_entry.entry_id, identifiers={(DOMAIN, DTU_SERIAL_NUMBER)}
+    )
+
+    assert _repair_inverter_device_registry_entries(hass, target_entry.entry_id, {serial})
+    assert registry.async_get(unrelated.id) == unrelated
+    assert registry.async_get(inverter.id).config_entry_id == target_entry.entry_id
+    assert registry.async_get(inverter.id).via_device_id == dtu.id
 
 
 @pytest.mark.parametrize(
@@ -493,4 +565,3 @@ def test_hybrid_inverter_device_name_includes_serial() -> None:
     assert device_info["name"] == "Hybrid inverter 1121A01B9999"
     assert device_info["identifiers"] == {(DOMAIN, hybrid_serial)}
     assert device_info["serial_number"] == "1121A01B9999"
-    assert device_info["via_device"] == (DOMAIN, DTU_SERIAL_NUMBER)

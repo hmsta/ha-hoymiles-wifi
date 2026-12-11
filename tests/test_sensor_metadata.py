@@ -15,6 +15,7 @@ from custom_components.hoymiles_wifi.const import (
     DOMAIN,
 )
 from custom_components.hoymiles_wifi.sensor import _metadata_sensors
+from tests import device_info_fields
 
 
 DTU_SERIAL_NUMBER = "4121A01953C8"
@@ -58,12 +59,12 @@ def test_metadata_sensors_attach_to_expected_devices() -> None:
     assert by_object_id["inverter_1421a01a4ff5_phase"].native_value == "2"
     for object_id, sensor in by_object_id.items():
         assert sensor.entity_id == f"sensor.{object_id}"
-    assert by_object_id["dtu_4121a01953c8_location"].device_info[
-        "identifiers"
-    ] == {(DOMAIN, DTU_SERIAL_NUMBER)}
-    assert by_object_id["inverter_1421a01a4ff5_phase"].device_info[
-        "identifiers"
-    ] == {(DOMAIN, INVERTER_SERIAL_NUMBER)}
+    assert device_info_fields(
+        by_object_id["dtu_4121a01953c8_location"].device_info
+    )["identifiers"] == {(DOMAIN, DTU_SERIAL_NUMBER)}
+    assert device_info_fields(
+        by_object_id["inverter_1421a01a4ff5_phase"].device_info
+    )["identifiers"] == {(DOMAIN, INVERTER_SERIAL_NUMBER)}
 
 
 def test_empty_metadata_does_not_create_entities() -> None:

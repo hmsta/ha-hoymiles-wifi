@@ -1,7 +1,6 @@
 """Test component setup."""
 
 from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers.device_registry import DeviceEntry
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -23,6 +22,7 @@ from custom_components.hoymiles_wifi.const import (
     DEFAULT_UPDATE_INTERVAL_SECONDS,
     DOMAIN,
 )
+from tests import device_owner_ids, get_device
 
 
 class FakeLovelaceResources:
@@ -86,11 +86,11 @@ async def test_ensure_dtu_device_registry_entry_creates_parent(hass):
 
     _ensure_dtu_device_registry_entry(hass, entry)
 
-    device = dr.async_get(hass).async_get_device(
-        identifiers={(DOMAIN, "4121A01954D1")}
+    device = get_device(
+        dr.async_get(hass), (DOMAIN, "4121A01954D1"), entry.entry_id
     )
     assert device is not None
-    assert device.config_entries == {entry.entry_id}
+    assert device_owner_ids(device) == {entry.entry_id}
 
 
 async def test_register_lovelace_resource_creates_cache_busted_module(
@@ -190,8 +190,8 @@ async def test_remove_meter_device_updates_config_entry(hass):
         },
     )
     entry.add_to_hass(hass)
-    device_entry = DeviceEntry(
-        id="meter-device",
+    device_entry = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id,
         identifiers={(DOMAIN, meter_serial.upper())},
     )
 
@@ -218,8 +218,8 @@ async def test_remove_non_meter_device_keeps_config_entry_meters(hass):
         },
     )
     entry.add_to_hass(hass)
-    device_entry = DeviceEntry(
-        id="inverter-device",
+    device_entry = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id,
         identifiers={(DOMAIN, "114112345678")},
     )
 
