@@ -78,7 +78,7 @@ async def _async_get_complete_real_data_new(
 ):
     """Fetch every real-data page and report any missing pages.
 
-    hoymiles-wifi 0.5.5 silently skips a page when one of the follow-up
+    The library silently skips a page when one of the follow-up
     requests returns ``None``. Fetch and validate every page here, retaining
     successful pages so they can be combined with the previous snapshot when
     another page remains unavailable after retries.
