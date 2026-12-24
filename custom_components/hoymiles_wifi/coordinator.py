@@ -21,6 +21,7 @@ from .const import (
     DOMAIN,
     HASS_REAL_DATA_STAGGER_EPOCH,
 )
+from .grid_profile_store import PROFILE_STORE
 from .util import async_check_and_update_enc_rand, is_encrypted_dtu
 
 _LOGGER = logging.getLogger(__name__)
@@ -519,6 +520,9 @@ class HoymilesAppInfoUpdateCoordinator(HoymilesDataUpdateCoordinator):
                     response.dtu_info.enc_rand.hex(),
                 )
 
+        library = self._hass.data.get(DOMAIN, {}).get(PROFILE_STORE)
+        if library is not None:
+            library.schedule_missing(self._hass, self._config_entry, self._dtu, response)
         return response
 
 

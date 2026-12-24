@@ -340,6 +340,12 @@ Default inverter columns are inverter, connected DTU, location, phase, grid prof
 
 Add `grid_profile` to an explicit inverter `columns` list to show the sortable **Grid Profile** column. The enabled diagnostic sensor `sensor.inverter_<serial>_grid_profile` shows the code and version together, for example `2816 (2.0.0)`. Its attributes are `profile_code`, `profile_version` and `profile_version_raw`. The existing App Information poll reads all inventory pages at startup and every two hours. The table shows an em dash when the DTU omits the profile.
 
+Click a grid profile to open its saved settings and raw data. The dialog reads the Home Assistant cache without contacting the DTU. It shows the time of capture and identifies the source inverter. **A shared sample does not verify the individual settings of another inverter with the same code and version.** Changes that keep both identifiers unchanged will not trigger a new read.
+
+After an inventory update, the integration requests one missing sample per code/version pair across DTUs using the read-only grid file command (action 41). It validates the response and saves the raw and decoded profile in Home Assistant storage (`hoymiles_wifi.grid_profiles`). Successful samples survive restarts. On failure, another DTU or the next inventory update can supply the sample. Disabling polling also pauses collection. There are no configuration writes to the inverter.
+
+The decoder supports the verified Thai `TH_BE2559_PEA` layout for `2816 (2.0.0)` and recognized library profiles. Unrecognized layouts retain their raw bytes. A different revision, such as `2.0.2`, needs a verified layout before the dialog can show decoded settings.
+
 Table cards render immediately when opened and then refresh at most every 300 seconds by default. Set `refresh_interval: 0` to disable passive refreshes; the card will still use the latest Home Assistant state when search, filters, sorting, page size, or pagination are changed. Set `show_filters: false` to hide the search/filter/page-size toolbar; this also hides the matched-row summary unless `show_summary: true` is set. Set `show_pagination: false` to hide the bottom pagination row. Default filters can be set with `filters`.
 
 Panel production filters are `all`, `producing`, `online_zero`, `no_grid`, `unreachable`, and `unknown`. `online_zero` matches the old script behavior: inverter grid voltage above 100 V, panel DC voltage above 1 V, and panel DC current below 0.01 A.

@@ -31,3 +31,31 @@ test("grid profile is a sortable default inverter column with no filter", () => 
   assert.equal(card._sortedRows(rows.slice(0,2))[0].cells.grid_profile, "2816 (2.0.0)");
   assert.equal(makeCard({columns: ["inverter"]})._rows()[0].cells.grid_profile, undefined);
 });
+
+test("only available inverter profiles get a dedicated dialog button", () => {
+  const card = makeCard();
+  const [reported, , missing] = card._rows();
+  assert.match(card._cell(reported, "grid_profile"), /aria-haspopup="dialog"/);
+  assert.ok(card._cell(reported, "grid_profile").includes(entity));
+  assert.equal(card._cellTargetAttrs(reported, "grid_profile"), "");
+  assert.equal(card._cell(missing, "grid_profile"), "—");
+});
+
+test("profile details identify shared samples and handle raw-only layouts", () => {
+  const card = makeCard();
+  const data = {
+    name: "TH_BE2559_PEA", source: "1421A000ABCD", raw_hex: "0b002000",
+    retrieved: "2026-12-24T00:00:00Z", rule_id: 21, crc: 38918,
+    sections: [{name: "Voltage protection", values: [
+      {name: "Nominal voltage", value: 220, unit: "V"},
+    ]}],
+  };
+  const direct = card._profileDetails(data, data.source);
+  assert.match(direct, /Read from this inverter/);
+  assert.match(direct, /220 V/);
+  const shared = card._profileDetails({...data, name: "<sample>", sections: []}, "1421A000BBCD");
+  assert.match(shared, /Shared sample from 1421A000ABCD/);
+  assert.match(shared, /no verified decoder/);
+  assert.match(shared, /0b002000/);
+  assert.match(shared, /&lt;sample&gt;/);
+});

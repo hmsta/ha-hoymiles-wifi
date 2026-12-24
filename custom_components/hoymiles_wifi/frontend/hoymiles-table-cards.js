@@ -256,6 +256,56 @@
       cursor: default;
     }
 
+    .profile-link {
+      padding: 0;
+      min-height: 32px;
+      background: transparent;
+      color: var(--primary-color);
+      border: 0;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .profile-link:hover { text-decoration: underline; }
+
+    .profile-modal {
+      width: min(520px, 94vw);
+      max-width: 94vw;
+      max-height: 88dvh;
+      overscroll-behavior: contain;
+      padding: 0;
+      border: none;
+      border-radius: var(--ha-card-border-radius, 16px);
+      background: var(--card-background-color, #fff);
+      color: var(--primary-text-color);
+      box-shadow: 0 12px 56px rgb(0 0 0 / 25%);
+      font: 400 14px/1.45 var(--ha-font-family-body, system-ui, sans-serif);
+    }
+
+    .profile-modal::backdrop { background: rgb(0 0 0 / 48%); }
+    .profile-modal header {
+      position: sticky;
+      top: 0;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 12px 20px;
+      background: inherit;
+      border-bottom: 1px solid var(--divider-color);
+    }
+    .profile-modal h2 { margin: 0; font-size: 18px; font-weight: 500; }
+    .profile-modal button { border: 0; font-size: 24px; line-height: 1; }
+    .profile-body { padding: 16px 20px 20px; overflow-wrap: anywhere; }
+    .profile-body strong { font-size: 17px; font-weight: 600; }
+    .profile-body p { margin: 4px 0 12px; }
+    .profile-body details { border-top: 1px solid var(--divider-color); }
+    .profile-body summary { padding: 12px 0; font-weight: 500; cursor: pointer; }
+    .profile-body dl { margin: 0 0 12px; font-variant-numeric: tabular-nums; }
+    .profile-body dl div { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; }
+    .profile-body dt { color: var(--secondary-text-color); }
+    .profile-body dd { margin: 0; text-align: end; white-space: nowrap; }
+    .profile-body code { display: block; padding: 8px 0; user-select: text; }
+
     .empty {
       padding: 20px 0 6px;
       color: var(--secondary-text-color);
@@ -1174,6 +1224,7 @@
     }
 
     _cellTargetAttrs(row, key) {
+      if (row.kind === "inverter" && key === "grid_profile") return "";
       const deviceEntityId = row.deviceEntityIds && row.deviceEntityIds[key];
       if (deviceEntityId) {
         return ` data-device-entity-id="${this._escapeAttr(deviceEntityId)}"`;
@@ -1187,6 +1238,10 @@
 
     _cell(row, key) {
       const value = row.cells[key] ?? "";
+      if (row.kind === "inverter" && key === "grid_profile" && row.entities[key]) {
+        return `<button class="profile-link" data-profile="${this._escapeAttr(row.entities[key])}"
+          aria-haspopup="dialog" aria-label="Grid profile ${this._escapeAttr(value)} for ${this._escapeAttr(row.serial)}">${this._escape(value)}</button>`;
+      }
       if (key === "state" || key === "status") {
         return stateBadge(row.raw[key], this._optionLabel(row.raw[key]));
       }
@@ -1267,6 +1322,9 @@
         });
       }
 
+      for (const button of root.querySelectorAll("button[data-profile]")) {
+        button.addEventListener("click", () => this._openProfile(button.dataset.profile));
+      }
       for (const cell of root.querySelectorAll("tbody td[data-entity-id], tbody td[data-device-entity-id]")) {
         cell.addEventListener("click", (event) => {
           if (this._hasTextSelection()) return;
@@ -1276,6 +1334,66 @@
           this._openMoreInfo(target.dataset.entityId || deviceEntityId);
         });
       }
+    }
+
+    async _openProfile(entityId) {
+      const sensor = stateObj(this._hass, entityId);
+      if (!sensor || !isAvailable(sensor.state)) return;
+      const serial = entityId.split("_")[1].toUpperCase();
+      const dialog = document.createElement("dialog");
+      dialog.className = "profile-modal";
+      dialog.setAttribute("aria-labelledby", "profile-heading");
+      dialog.innerHTML = `
+        <header>
+          <h2 id="profile-heading">Grid profile ${this._escape(sensor.state)}</h2>
+          <form method="dialog"><button aria-label="Close" autofocus>×</button></form>
+        </header>
+        <div class="profile-body" aria-live="polite">Loading saved profile…</div>`;
+      const body = dialog.querySelector(".profile-body");
+      dialog.addEventListener("close", () => dialog.remove(), {once: true});
+      this.shadowRoot.append(dialog);
+      dialog.showModal();
+      try {
+        const profile = await this._hass.callWS({type: DOMAIN + "/grid_profile", entity_id: entityId});
+        if (!dialog.open) return;
+        if (!profile) {
+          body.textContent = "No sample saved yet. The integration checks for missing profiles during inventory updates.";
+        } else if (profile.code !== sensor.attributes.profile_code ||
+                   profile.version !== sensor.attributes.profile_version_raw) {
+          body.textContent = "The profile changed. Reopen the updated row to see its settings.";
+        } else {
+          body.innerHTML = this._profileDetails(profile, serial);
+        }
+      } catch {
+        body.textContent = "Could not load the saved grid profile. Check your access and connection to Home Assistant.";
+      }
+    }
+
+    _profileDetails(profile, serial) {
+      const esc = (text) => this._escape(text);
+      const label = (text) => esc(text.replaceAll("_", " ").replace(/^./, c => c.toUpperCase()));
+      const retrieved = new Date(profile.retrieved).toLocaleString(this._hass.language);
+      const source = profile.source === serial
+        ? `Read from this inverter (${esc(serial)})`
+        : `Shared sample${profile.source ? " from " + esc(profile.source) : ""}. Settings on ${esc(serial)} may differ.`;
+      const sections = profile.sections.map((section, index) => `
+        <details ${index === 0 ? "open" : ""}>
+          <summary>${label(section.name)}</summary>
+          <dl>${section.values.map(({name, value, unit}) => `
+            <div><dt>${label(name)}</dt><dd>${typeof value === "boolean" ? (value ? "Yes" : "No") : esc(value)} ${esc(unit)}</dd></div>
+          `).join("")}</dl>
+        </details>`).join("");
+      return `
+        <strong>${esc(profile.name || "Unidentified profile")}</strong>
+        <p>${source}</p>
+        <p class="muted">Retrieved ${esc(retrieved)}</p>
+        ${sections || "<p>This layout has no verified decoder. The raw profile is available below.</p>"}
+        <details ${sections ? "" : "open"}>
+          <summary>Raw profile data</summary>
+          <span class="muted">Rule ID ${esc(profile.rule_id)} · CRC ${esc(profile.crc)} · ${profile.raw_hex.length / 2} bytes</span>
+          <code>${esc(profile.raw_hex)}</code>
+          ${profile.configuration_hex ? "Configuration<code>" + esc(profile.configuration_hex) + "</code>" : ""}
+        </details>`;
     }
 
     _hasTextSelection() {

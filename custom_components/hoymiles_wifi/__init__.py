@@ -71,6 +71,7 @@ from .layout_metadata import (
     normalize_serial,
     parse_inverter_phase_map,
 )
+from .grid_profile_store import async_setup_profiles
 from .services import async_handle_set_bms_mode
 from .shared_meter import HoymilesSharedMeterCoordinator
 
@@ -116,6 +117,7 @@ SET_BMS_SCHEMA = vol.Schema(
 async def async_setup(hass: HomeAssistant, config: ConfigType):
     """Set up this integration using YAML is not supported."""
     await _async_register_frontend(hass)
+    await async_setup_profiles(hass)
     return True
 
 
