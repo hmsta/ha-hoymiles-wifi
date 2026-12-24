@@ -20,6 +20,7 @@
       "dtu",
       "location",
       "phase",
+      "grid_profile",
       "state",
       "ac_power",
       "ac_current",
@@ -73,6 +74,7 @@
     zero_export_enable: "Zero export",
     signal_strength: "RSSI",
     grid_voltage: "Grid voltage",
+    grid_profile: "Grid Profile",
   };
 
   const ENTITY_SUFFIX_ALIASES = {
@@ -873,6 +875,13 @@
         if (!entityId) {
           row.cells[key] = "";
           row.raw[key] = "";
+          continue;
+        }
+        if (key === "grid_profile" && row.kind === "inverter") {
+          const profile = stateValue(this._hass, entityId);
+          row.cells[key] = isAvailable(profile) ? profile : "—";
+          row.raw[key] = isAvailable(profile) ? profile : "";
+          if (isAvailable(profile)) row.entities[key] = entityId;
           continue;
         }
         row.cells[key] = roundDisplay(this._hass, entityId);

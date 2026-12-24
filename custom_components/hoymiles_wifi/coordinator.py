@@ -10,9 +10,9 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, Platform
 from homeassistant.core import callback
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
-from hoymiles_wifi.const import CMD_REAL_RES_DTO, OFFSET
+from hoymiles_wifi.const import CMD_APP_INFO_DATA_RES_DTO, CMD_REAL_RES_DTO, OFFSET
 from hoymiles_wifi.dtu import DTU
-from hoymiles_wifi.protobuf import RealDataNew_pb2
+from hoymiles_wifi.protobuf import APPInfomationData_pb2, RealDataNew_pb2
 from .const import (
     CONF_DTU_SERIAL_NUMBER,
     CONF_INVERTERS,
@@ -459,6 +459,46 @@ class HoymilesConfigUpdateCoordinator(HoymilesDataUpdateCoordinator):
         return response
 
 
+async def _async_complete_app_info(dtu: DTU, expected_serial: str | None):
+    """Keep DTU metadata from page zero and collect a consistent PV inventory."""
+    first = await dtu.async_app_information_data()
+    if first is None:
+        raise UpdateFailed("Unable to retrieve DTU app information")
+    serial = first.dtu_serial_number.upper()
+    if first.current_package or (expected_serial and serial != expected_serial.upper()):
+        raise UpdateFailed("Unexpected DTU or initial app information page")
+    pages = first.package_number or 1
+    if not 1 <= pages <= 256:
+        raise UpdateFailed(f"Invalid app information page count {pages}")
+
+    for page in range(1, pages):
+        request = APPInfomationData_pb2.APPInfoDataResDTO(
+            time_ymd_hms=datetime.now().strftime("%Y-%m-%d %H:%M:%S").encode(),
+            offset=OFFSET,
+            time=int(time.time()),
+            current_package=page,
+        )
+        part = await dtu.async_send_request(
+            CMD_APP_INFO_DATA_RES_DTO, request, APPInfomationData_pb2.APPInfoDataReqDTO
+        )
+        if (
+            part is None
+            or part.dtu_serial_number.upper() != serial
+            or part.current_package != page
+            or part.package_number != pages
+            or part.device_number != first.device_number
+        ):
+            raise UpdateFailed(f"Missing or inconsistent app information page {page}")
+        first.pv_info.extend(part.pv_info)
+
+    serials = {item.pv_serial_number for item in first.pv_info}
+    if len(serials) != len(first.pv_info) or (
+        pages > 1 and first.device_number and len(serials) != first.device_number
+    ):
+        raise UpdateFailed("Duplicate or missing inverters in DTU app information")
+    return first
+
+
 class HoymilesAppInfoUpdateCoordinator(HoymilesDataUpdateCoordinator):
     """App Info coordinator for Hoymiles integration."""
 
@@ -466,7 +506,9 @@ class HoymilesAppInfoUpdateCoordinator(HoymilesDataUpdateCoordinator):
         """Update data via library."""
         _LOGGER.debug("Hoymiles data coordinator update")
 
-        response = await self._dtu.async_app_information_data()
+        response = await _async_complete_app_info(
+            self._dtu, self._config_entry.data.get(CONF_DTU_SERIAL_NUMBER)
+        )
 
         if response and response.dtu_info.dfs:
             if is_encrypted_dtu(response.dtu_info.dfs):
@@ -477,8 +519,6 @@ class HoymilesAppInfoUpdateCoordinator(HoymilesDataUpdateCoordinator):
                     response.dtu_info.enc_rand.hex(),
                 )
 
-        if not response:
-            raise UpdateFailed("Unable to retrieve DTU app information")
         return response
 
 

@@ -119,7 +119,10 @@ async def test_failed_initial_background_read_can_recover(hass, kind):
     """A missing response marks failure and leaves periodic retry scheduled."""
     entry = MockConfigEntry(domain=DOMAIN, data={"host": "192.0.2.1"})
     entry.add_to_hass(hass)
-    response = SimpleNamespace(dtu_info=SimpleNamespace(dfs=0))
+    response = SimpleNamespace(
+        dtu_info=SimpleNamespace(dfs=0), dtu_serial_number="412100195308",
+        current_package=0, package_number=1, pv_info=[],
+    )
     method = AsyncMock(side_effect=[None, response])
     cls, method_name = {
         "config": (HoymilesConfigUpdateCoordinator, "async_get_config"),

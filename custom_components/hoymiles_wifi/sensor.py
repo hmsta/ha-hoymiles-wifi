@@ -36,6 +36,7 @@ from hoymiles_wifi.hoymiles import (
     get_dtu_model_type,
 )
 
+from .grid_profile import profile_attributes
 from .const import (
     CONF_DTU_LOCATION,
     CONF_DTU_SERIAL_NUMBER,
@@ -682,6 +683,11 @@ APP_INFO_SENSORS: tuple[HoymilesSensorEntityDescription, ...] = (
         version_translation_function=FCTN_GENERATE_INVERTER_SW_VERSION_STRING,
         version_prefix="V",
         assume_state=True,
+    ),
+    HoymilesSensorEntityDescription(
+        key="pv_info[<inverter_count>].grid_profile",
+        translation_key="grid_profile",
+        entity_category=EntityCategory.DIAGNOSTIC,
     ),
     HoymilesSensorEntityDescription(
         key="pv_info[<inverter_count>].pv_hw_version",
@@ -1630,6 +1636,8 @@ class HoymilesDataSensorEntity(HoymilesCoordinatorEntity, RestoreSensor):
     @property
     def extra_state_attributes(self):
         """Return metadata useful for Lovelace panel layout cards."""
+        if self.entity_description.translation_key == "grid_profile":
+            return self._profile_attributes
         if self.entity_description.port_number is None:
             return None
 
@@ -1657,15 +1665,16 @@ class HoymilesDataSensorEntity(HoymilesCoordinatorEntity, RestoreSensor):
 
     def _serial_matched_list_item(self, attribute_name: str, attribute: list):
         """Return the raw data item that belongs to this entity's device serial."""
-        if attribute_name not in ("sgs_data", "tgs_data", "pv_data"):
+        if attribute_name not in ("sgs_data", "tgs_data", "pv_data", "pv_info"):
             return _MISSING
 
         serial_number = self.entity_description.serial_number
         if serial_number is None:
             return _MISSING
 
+        serial_field = "pv_serial_number" if attribute_name == "pv_info" else "serial_number"
         for item in attribute:
-            if not self._serial_matches(getattr(item, "serial_number", None), serial_number):
+            if not self._serial_matches(getattr(item, serial_field, None), serial_number):
                 continue
 
             if attribute_name == "pv_data" and getattr(
@@ -1762,6 +1771,7 @@ class HoymilesDataSensorEntity(HoymilesCoordinatorEntity, RestoreSensor):
 
     def update_state_value(self):
         """Update the state value of the sensor based on the coordinator data."""
+        self._profile_attributes = None
         new_native_value = 0.0
 
         if self.coordinator is not None and (
@@ -1787,6 +1797,12 @@ class HoymilesDataSensorEntity(HoymilesCoordinatorEntity, RestoreSensor):
             if serial_matched_item is not _MISSING:
                 if serial_matched_item is None:
                     new_native_value = None
+                elif attribute_name == "pv_info" and nested_attribute == "grid_profile":
+                    attrs = self._profile_attributes = profile_attributes(serial_matched_item)
+                    new_native_value = (
+                        f"{attrs['profile_code']} ({attrs['profile_version']})"
+                        if attrs else None
+                    )
                 elif nested_attribute is not None:
                     new_native_value = getattr(
                         serial_matched_item, nested_attribute, None
