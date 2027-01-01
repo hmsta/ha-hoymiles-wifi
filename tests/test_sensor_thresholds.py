@@ -17,10 +17,10 @@ from custom_components.hoymiles_wifi.sensor import (
 SERIAL = "1421a01a4a58"
 
 
-def _sensor(group, field, initial, *, grid_voltage=2300):
+def _sensor(group, field, initial, *, grid_voltage=2300, panel_parent="sgs_data"):
     """Use the real description and wire units, including the parent telemetry."""
     data = RealDataNew_pb2.RealDataNewReqDTO()
-    parent = "sgs_data" if group == "pv_data" else group
+    parent = panel_parent if group == "pv_data" else group
     inverter = getattr(data, parent).add(serial_number=int(SERIAL, 16), temperature=440)
     if parent == "sgs_data":
         inverter.voltage = grid_voltage
@@ -48,7 +48,7 @@ def _sensor(group, field, initial, *, grid_voltage=2300):
     )
 
     def report(raw):
-        setattr(row, field, raw)
+        setattr(getattr(coordinator.data, group)[0], field, raw)
         entity.update_state_value()
         return entity.native_value
 
@@ -67,6 +67,66 @@ def test_panel_threshold_accumulates_and_accepts_exact_steps(field, initial, ste
     assert report(initial + step) == pytest.approx((initial + step) * scale)
     assert report(initial + 1) == pytest.approx((initial + step) * scale)
     assert report(initial) == pytest.approx(initial * scale)
+
+
+@pytest.mark.parametrize(
+    ("parent", "ac_field"),
+    [("sgs_data", "voltage"), ("tgs_data", "voltage_line_AB")],
+)
+def test_panel_voltage_adapts_to_its_own_grid_and_refreshes_on_recovery(parent, ac_field):
+    entity, report = _sensor(
+        "pv_data", "voltage", 450, grid_voltage=99, panel_parent=parent
+    )
+    inverter = getattr(entity.coordinator.data, parent)[0]
+    assert entity.native_value == 45
+    assert report(460) == 45
+    assert report(499) == 45
+    assert report(500) == 50
+    assert report(451) == 50
+    assert report(450) == 45
+
+    setattr(inverter, ac_field, 100)
+    assert report(452) == pytest.approx(45.2)
+    assert report(461) == pytest.approx(45.2)
+    assert report(462) == pytest.approx(46.2)
+    setattr(inverter, ac_field, 0)
+    assert report(480) == pytest.approx(46.2)
+    setattr(inverter, ac_field, 2300)
+    assert report(480) == 48
+
+
+def test_panel_voltage_distinguishes_missing_telemetry_from_low_grid_voltage():
+    entity, report = _sensor("pv_data", "voltage", 450, grid_voltage=6)
+    data = entity.coordinator.data
+    inverter = data.sgs_data[0]
+    inverter.Clear()
+    inverter.serial_number = int(SERIAL, 16)
+    inverter.modulation_index_signal = -80
+    assert report(455) is None
+    inverter.temperature = 420
+    assert report(457) == pytest.approx(45.7)
+    assert report(475) == pytest.approx(45.7)
+
+
+def test_panel_voltage_grid_check_matches_serial_after_reordering():
+    entity, report = _sensor("pv_data", "voltage", 440)
+    data = RealDataNew_pb2.RealDataNewReqDTO()
+    data.sgs_data.add(serial_number=int(SERIAL, 16) + 1, voltage=2300)
+    data.sgs_data.add(serial_number=int(SERIAL, 16), voltage=7)
+    data.pv_data.add().CopyFrom(entity.coordinator.data.pv_data[0])
+    entity.coordinator.data = data
+    assert report(465) == 44
+    data.sgs_data[1].voltage = 2300
+    assert report(466) == pytest.approx(46.6)
+
+
+@pytest.mark.parametrize(
+    ("field", "start", "changed", "expected"),
+    [("power", 110, 210, 21), ("current", 100, 125, 1.25)],
+)
+def test_no_grid_keeps_panel_current_and_power_thresholds(field, start, changed, expected):
+    _, report = _sensor("pv_data", field, start, grid_voltage=6)
+    assert report(changed) == expected
 
 
 def test_panel_power_crosses_map_boundary_in_both_directions():

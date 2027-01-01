@@ -1659,6 +1659,7 @@ class HoymilesDataSensorEntity(HoymilesCoordinatorEntity, RestoreSensor):
         self._zero_confirmation_pending = False
         self._zero_value_retained = False
         self._last_report_available = False
+        self._panel_had_grid: bool | None = None
 
         self.update_state_value()
 
@@ -1734,14 +1735,13 @@ class HoymilesDataSensorEntity(HoymilesCoordinatorEntity, RestoreSensor):
             for field_name in INVERTER_LIVE_FIELDS
         )
 
-    def _parent_inverter_live_data_available(self) -> bool:
-        """Return if the parent inverter currently has live telemetry."""
+    def _live_parent_inverter(self):
+        """Return the matching parent row only when it has live telemetry."""
         for attribute_name in ("sgs_data", "tgs_data"):
             inverter_item = self._serial_matched_list_item(attribute_name)
             if self._inverter_live_data_available(inverter_item):
-                return True
-
-        return False
+                return inverter_item
+        return None
 
     def _parent_inverter_reports_offline(self) -> bool:
         """Return if the parent inverter explicitly reports a broken RF link."""
@@ -1790,13 +1790,24 @@ class HoymilesDataSensorEntity(HoymilesCoordinatorEntity, RestoreSensor):
         self._zero_value_retained = True
         return previous_value
 
-    def _apply_reporting_threshold(self, value, was_retained: bool):
+    def _apply_reporting_threshold(
+        self, value, was_retained: bool, panel_has_grid: bool | None
+    ):
         """Compare with the last reported value, preserving important transitions."""
         previous = self._native_value
         was_available = self._last_report_available
         self._last_report_available = getattr(
             self.coordinator, "last_update_success", True
         )
+        step = self.entity_description.minimum_change
+        if panel_has_grid is not None:
+            had_grid = self._panel_had_grid
+            self._panel_had_grid = panel_has_grid
+            if panel_has_grid and had_grid is False:
+                return value
+            if not panel_has_grid:
+                step = 5
+
         if (
             not was_available
             or not self._last_report_available
@@ -1807,7 +1818,6 @@ class HoymilesDataSensorEntity(HoymilesCoordinatorEntity, RestoreSensor):
         ):
             return value
 
-        step = self.entity_description.minimum_change
         delta = abs(value - previous)
         # Conversion from tenths/hundredths can put an exact step just below it.
         if delta >= step or isclose(delta, step):
@@ -1841,6 +1851,7 @@ class HoymilesDataSensorEntity(HoymilesCoordinatorEntity, RestoreSensor):
         """Update the state value of the sensor based on the coordinator data."""
         self._profile_attributes = None
         new_native_value = 0.0
+        panel_has_grid = None
 
         if self.coordinator is not None and (
             not hasattr(self.coordinator, "data") or self.coordinator.data is None
@@ -1881,21 +1892,16 @@ class HoymilesDataSensorEntity(HoymilesCoordinatorEntity, RestoreSensor):
                     elif (
                         attribute_name == "pv_data"
                         and nested_attribute in PV_LIVE_FIELDS
-                        and (
-                            not self._parent_inverter_live_data_available()
-                            or not any(
-                                self._has_non_default_value(
-                                    serial_matched_item, field_name
-                                )
-                                for field_name in PV_LIVE_FIELDS
-                            )
-                        )
                     ):
-                        # RSSI can survive a failed inverter telemetry read.
-                        # An entirely empty PV sample is unknown, even when
-                        # every DTU page was successfully received. Repeating
-                        # it must not confirm a synthetic zero-power reading.
-                        new_native_value = None
+                        parent = self._live_parent_inverter()
+                        if parent is None or not any(
+                            self._has_non_default_value(serial_matched_item, field)
+                            for field in PV_LIVE_FIELDS
+                        ):
+                            # RSSI alone or an empty panel row cannot confirm zero.
+                            new_native_value = None
+                        elif nested_attribute == "voltage":
+                            panel_has_grid = _has_grid_voltage(parent)
                 else:
                     new_native_value = serial_matched_item
             else:
@@ -1932,7 +1938,7 @@ class HoymilesDataSensorEntity(HoymilesCoordinatorEntity, RestoreSensor):
         )
         if self.entity_description.minimum_change:
             new_native_value = self._apply_reporting_threshold(
-                new_native_value, was_retained
+                new_native_value, was_retained, panel_has_grid
             )
 
         if (

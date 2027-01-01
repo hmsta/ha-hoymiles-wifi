@@ -45,7 +45,7 @@ Each DTU poll still reports to Home Assistant. For the following sensors, small 
 
 | Measurement | Minimum change | Always report |
 | --- | ---: | --- |
-| Panel DC voltage | 1 V | |
+| Panel DC voltage | 1 V with grid, 5 V below 10 V AC | First reading when grid voltage recovers |
 | Panel DC current | 0.25 A | |
 | Panel DC power | 10 W | Rising to 10 W or above, or falling below 10 W |
 | Inverter grid frequency | 0.10 Hz | Dropping below 49.50 Hz, rising above 50.50 Hz, or returning to the inclusive range |
@@ -55,6 +55,8 @@ Each DTU poll still reports to Home Assistant. For the following sensors, small 
 First readings, confirmed changes to or from zero, missing data and recovery bypass the thresholds. The existing zero confirmation still runs on each sample. The power and signal boundaries are fixed in the integration and independent of individual layout card settings. Panel daily energy, grid voltage, AC readings, DTU Wi-Fi signal and meter readings retain their original resolution.
 
 Grid frequency reads as unknown when the inverter reports less than 10 V AC. On three-phase inverters, any phase or line voltage of at least 10 V counts as grid present. The first valid frequency after recovery is reported immediately at the original 0.01 Hz resolution.
+
+Panel DC voltage uses the same grid check on its own inverter. Below 10 V AC, the panel still reports voltage changes of at least 5 V. At 10 V AC or above, it immediately reports the current panel voltage and resumes the 1 V threshold. Missing inverter telemetry still makes live panel readings unknown. The DC power and current thresholds stay the same in either grid condition.
 
 ### Optional panel lifetime energy and inverter reactive power
 
