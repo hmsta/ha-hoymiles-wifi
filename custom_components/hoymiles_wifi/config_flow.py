@@ -38,6 +38,7 @@ from .const import (
     CONF_UPDATE_INTERVAL,
     CONF_IS_ENCRYPTED,
     CONF_ENC_RAND,
+    CONFIG_MINOR_VERSION,
     CONFIG_VERSION,
     DEFAULT_METER_ENERGY_CONSISTENCY_TOLERANCE,
     DEFAULT_TIMEOUT_SECONDS,
@@ -588,6 +589,7 @@ class HoymilesInverterConfigFlowHandler(ConfigFlow, domain=DOMAIN):
     """Hoymiles Inverter config flow."""
 
     VERSION = CONFIG_VERSION
+    MINOR_VERSION = CONFIG_MINOR_VERSION
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None

@@ -5,6 +5,7 @@ NAME = "Hoymiles"
 DOMAIN = "hoymiles_wifi"
 DOMAIN_DATA = f"{DOMAIN}_data"
 CONFIG_VERSION = 10
+CONFIG_MINOR_VERSION = 2
 
 ISSUE_URL = "https://github.com/hmsta/ha-hoymiles-wifi/issues"
 

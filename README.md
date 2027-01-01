@@ -53,6 +53,10 @@ Each DTU poll still reports to Home Assistant. For the following sensors, small 
 
 First readings, confirmed changes to or from zero, missing data and recovery bypass the thresholds. The existing zero confirmation still runs on each sample. The signal boundaries are fixed in the integration and independent of individual layout card settings. Panel daily energy, grid voltage, AC readings, DTU Wi-Fi signal and meter readings retain their original resolution.
 
+### Optional panel lifetime energy
+
+Per-port DC lifetime energy sensors (`sensor.inverter_<serial>_port_<n>_dc_total_energy`) are disabled by default. On upgrade, the integration disables existing panel lifetime counters once, preserving their entity IDs and stored history. They stop collecting new readings and statistics while disabled. To resume tracking a panel, enable its lifetime energy entity under **Settings → Devices & services → Entities**. The daily energy used by the solar map stays enabled.
+
 ### Real-Data Startup Staggering
 
 At Home Assistant startup or integration reload, every DTU is polled once immediately to populate its real-data sensors. The former `Startup cooldown (seconds)` option has been removed; previously saved cooldown values are ignored.

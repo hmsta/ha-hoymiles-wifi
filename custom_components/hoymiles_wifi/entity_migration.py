@@ -49,6 +49,26 @@ _INVERTER_BUTTON_UNIQUE_ID_PREFIXES = (
 )
 
 
+def disable_port_lifetime_energy(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Apply the disabled default once to existing panel lifetime counters."""
+    registry = er.async_get(hass)
+    # Match stable serial/port IDs and legacy discovery indexes, even after renames.
+    counter_id = re.compile(
+        rf"hoymiles_{re.escape(entry.entry_id)}_"
+        r"(?:[0-9a-fA-F]+_port_\d+_pv_data|pv_data\[\d+\])\.energy_total"
+    )
+    for entity in list(er.async_entries_for_config_entry(registry, entry.entry_id)):
+        if (
+            entity.domain == SENSOR_DOMAIN
+            and entity.platform == DOMAIN
+            and entity.disabled_by is None
+            and counter_id.fullmatch(entity.unique_id)
+        ):
+            registry.async_update_entity(
+                entity.entity_id, disabled_by=er.RegistryEntryDisabler.INTEGRATION
+            )
+
+
 def remove_obsolete_link_status_entities(
     hass: HomeAssistant, config_entry: ConfigEntry
 ) -> None:

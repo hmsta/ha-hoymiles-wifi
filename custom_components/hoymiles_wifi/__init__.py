@@ -36,6 +36,7 @@ from .const import (
     CONF_THREE_PHASE_INVERTERS,
     CONF_TIMEOUT,
     CONF_UPDATE_INTERVAL,
+    CONFIG_MINOR_VERSION,
     CONFIG_VERSION,
     CONF_IS_ENCRYPTED,
     CONF_ENC_RAND,
@@ -59,6 +60,7 @@ from .coordinator import (
 )
 from .entity_migration import (
     async_migrate_entity_unique_ids,
+    disable_port_lifetime_energy,
     migrate_meter_entity_registry_entries,
     remove_obsolete_link_status_entities,
     transfer_inverter_entity_registry_entries,
@@ -645,12 +647,15 @@ async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) ->
     """Migrate old entry data to the new entry schema."""
 
     current_version = config_entry.version
+    version = (current_version, config_entry.minor_version)
+    if version >= (CONFIG_VERSION, CONFIG_MINOR_VERSION):
+        return True
 
+    new = dict(config_entry.data)
     if current_version != CONFIG_VERSION:
         _LOGGER.info(
             "Migrating entry %s to version %s", config_entry.entry_id, CONFIG_VERSION
         )
-        new = {**config_entry.data}
         legacy_metadata_unique_ids = _legacy_metadata_unique_ids(
             config_entry.entry_id, new
         )
@@ -679,15 +684,16 @@ async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) ->
 
         await async_migrate_entity_unique_ids(hass, config_entry.entry_id, new)
 
-        hass.config_entries.async_update_entry(
-            config_entry, data=new, version=CONFIG_VERSION
-        )
-        _LOGGER.info(
-            "Migration of entry %s to version %s successful",
-            config_entry.entry_id,
-            CONFIG_VERSION,
-        )
+    if version < (10, 2):
+        disable_port_lifetime_energy(hass, config_entry)
 
+    hass.config_entries.async_update_entry(
+        config_entry, data=new, version=CONFIG_VERSION, minor_version=CONFIG_MINOR_VERSION
+    )
+    _LOGGER.info(
+        "Migrated entry %s to version %s.%s",
+        config_entry.entry_id, CONFIG_VERSION, CONFIG_MINOR_VERSION,
+    )
     return True
 
 

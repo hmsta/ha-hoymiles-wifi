@@ -414,6 +414,7 @@ HOYMILES_SENSORS = [
     HoymilesSensorEntityDescription(
         key="pv_data[<pv_count>].energy_total",
         translation_key="port_dc_total_energy",
+        entity_registry_enabled_default=False,
         native_unit_of_measurement=UnitOfEnergy.WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
