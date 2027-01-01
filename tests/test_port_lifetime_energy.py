@@ -1,4 +1,4 @@
-"""Per-port lifetime energy defaults and one-time registry upgrade."""
+"""Per-port lifetime energy defaults and existing registry settings."""
 
 from dataclasses import replace
 from types import SimpleNamespace
@@ -16,9 +16,9 @@ from custom_components.hoymiles_wifi.sensor import (
 )
 
 
-@pytest.mark.parametrize("field, enabled", [("energy_total", False), ("energy_daily", True)])
-def test_port_energy_defaults(field, enabled):
-    """New entities retain their IDs and only daily energy starts enabled."""
+@pytest.mark.parametrize("field", ["energy_total", "energy_daily"])
+def test_port_energy_defaults(field):
+    """Daily and lifetime counters start enabled with their original IDs."""
     description = next(
         d for d in HOYMILES_SENSORS if d.key == f"pv_data[<pv_count>].{field}"
     )
@@ -30,50 +30,36 @@ def test_port_energy_defaults(field, enabled):
         ),
         SimpleNamespace(data=None),
     )
-    assert entity.entity_registry_enabled_default is enabled
+    assert entity.entity_registry_enabled_default
     assert entity.unique_id == f"hoymiles_test_1421a01a4a58_port_1_pv_data.{field}"
 
 
-@pytest.mark.parametrize("version", [9, 10])
-async def test_migrate_port_energy_once(hass, version):
-    """Keep ownership, custom IDs, previous user disables and later opt-ins."""
+@pytest.mark.parametrize("version, minor", [(9, 1), (10, 1), (10, 2), (10, 3)])
+async def test_upgrade_preserves_port_energy_settings(hass, version, minor):
+    """Leave all existing lifetime counters as their owners configured them."""
     entry = MockConfigEntry(
-        domain=DOMAIN, entry_id="test", version=version, minor_version=1,
+        domain=DOMAIN, entry_id="test", version=version, minor_version=minor,
         data={CONF_DTU_SERIAL_NUMBER: "4121a01953c8"},
     )
-    other = MockConfigEntry(domain=DOMAIN, entry_id="other")
     entry.add_to_hass(hass)
-    other.add_to_hass(hass)
     registry = er.async_get(hass)
-    tail = "1421a01a4a58_port_1_pv_data.energy_total"
 
-    def register(suffix, owner=entry, domain="sensor", platform=DOMAIN, **kwargs):
+    def register(suffix, disabled_by=None):
         return registry.async_get_or_create(
-            domain, platform, f"hoymiles_{owner.entry_id}_{suffix}",
-            config_entry=owner, **kwargs,
+            "sensor", DOMAIN, f"hoymiles_{entry.entry_id}_{suffix}",
+            config_entry=entry, disabled_by=disabled_by,
         )
 
-    lifetime = register(tail, suggested_object_id="custom_panel_counter")
-    legacy = register("pv_data[7].energy_total")
-    preserved = [
-        register(tail.replace("energy_total", "energy_daily")),
-        register(tail.replace("pv_data", "meter_data")),
-        register(tail, owner=other),
-        register(tail, domain="binary_sensor"),
-        register(tail, platform="other"),
-        register(tail.replace("port_1", "port_2"), disabled_by=er.RegistryEntryDisabler.USER),
+    counters = [
+        register("1421a01a4a58_port_1_pv_data.energy_total"),
+        register("1421a01a4a58_port_2_pv_data.energy_total", er.RegistryEntryDisabler.USER),
+        register("1421a01a4a58_port_3_pv_data.energy_total", er.RegistryEntryDisabler.INTEGRATION),
+        register("pv_data[7].energy_total"),
+        register("pv_data[8].energy_total", er.RegistryEntryDisabler.INTEGRATION),
     ]
 
     assert await async_migrate_entry(hass, entry)
     assert entry.version == HoymilesInverterConfigFlowHandler.VERSION
     assert entry.minor_version == HoymilesInverterConfigFlowHandler.MINOR_VERSION
-    for counter in (lifetime, legacy):
-        updated = registry.async_get(counter.entity_id)
-        assert updated.id == counter.id
-        assert updated.disabled_by == er.RegistryEntryDisabler.INTEGRATION
-    for original in preserved:
-        assert registry.async_get(original.entity_id) == original
-
-    registry.async_update_entity(lifetime.entity_id, disabled_by=None)
-    assert await async_migrate_entry(hass, entry)
-    assert registry.async_get(lifetime.entity_id).disabled_by is None
+    for counter in counters:
+        assert registry.async_get(counter.entity_id) == counter

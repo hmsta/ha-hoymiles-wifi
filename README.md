@@ -58,11 +58,11 @@ Grid frequency reads as unknown when the inverter reports less than 10 V AC. On 
 
 Panel DC voltage uses the same grid check on its own inverter. Below 10 V AC, the panel still reports voltage changes of at least 5 V. At 10 V AC or above, it immediately reports the current panel voltage and resumes the 1 V threshold. Missing inverter telemetry still makes live panel readings unknown. The DC power and current thresholds stay the same in either grid condition.
 
-### Optional panel lifetime energy and inverter reactive power
+### Panel lifetime energy and optional inverter reactive power
 
-Per-port DC lifetime energy sensors (`sensor.inverter_<serial>_port_<n>_dc_total_energy`) are disabled by default. On upgrade, the integration disables existing panel lifetime counters once, preserving their entity IDs and stored history. They stop collecting new readings and statistics while disabled. To resume tracking a panel, enable its lifetime energy entity under **Settings → Devices & services → Entities**. The daily energy used by the solar map stays enabled.
+Per-port DC lifetime energy sensors (`sensor.inverter_<serial>_port_<n>_dc_total_energy`) are enabled by default for newly discovered panels. Upgrades preserve existing settings. To enable a previously disabled counter, go to **Settings → Devices & services → Entities**. To keep live totals without recording them, add `sensor.inverter_*_port_*_dc_total_energy` to Recorder's `exclude.entity_globs` list. This leaves the daily energy used by the solar map unchanged.
 
-Single-phase and three-phase inverter AC reactive power sensors (`sensor.inverter_<serial>_ac_reactive_power`) are also disabled by default and once on upgrade. You can re-enable individual sensors in **Entities**. This change leaves AC active power, power factor, meter and hybrid inverter sensors unchanged.
+Single-phase and three-phase inverter AC reactive power sensors (`sensor.inverter_<serial>_ac_reactive_power`) remain disabled by default. You can re-enable individual sensors in **Entities**. This change leaves AC active power, power factor, meter and hybrid inverter sensors unchanged.
 
 ### Real-Data Startup Staggering
 

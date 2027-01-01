@@ -64,8 +64,7 @@ async def test_reactive_power_upgrade(hass, minor_version):
         assert updated.disabled_by == er.RegistryEntryDisabler.INTEGRATION
     for sensor in preserved:
         assert registry.async_get(sensor.entity_id) == sensor
-    # A lifetime counter re-enabled after 10.2 must stay enabled.
-    assert registry.async_get(lifetime.entity_id).disabled == (minor_version < 2)
+    assert not registry.async_get(lifetime.entity_id).disabled
 
     registry.async_update_entity(reactive[0].entity_id, disabled_by=None)
     assert await async_migrate_entry(hass, entry)

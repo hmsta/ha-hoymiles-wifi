@@ -49,13 +49,6 @@ _INVERTER_BUTTON_UNIQUE_ID_PREFIXES = (
 )
 
 
-def disable_port_lifetime_energy(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Apply the disabled default once to existing panel lifetime counters."""
-    _disable_matching_sensors(
-        hass, entry, r"(?:[0-9a-fA-F]+_port_\d+_pv_data|pv_data\[\d+\])\.energy_total"
-    )
-
-
 def disable_inverter_reactive_power(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Apply the disabled default once to single- and three-phase inverter sensors."""
     _disable_matching_sensors(
