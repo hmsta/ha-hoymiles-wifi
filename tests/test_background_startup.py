@@ -6,8 +6,9 @@ from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+from homeassistant.util import dt as dt_util
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.hoymiles_wifi import async_setup_entry, async_unload_entry
 from custom_components.hoymiles_wifi.const import (
@@ -16,6 +17,7 @@ from custom_components.hoymiles_wifi.const import (
     CONF_INVERTERS,
     CONF_THREE_PHASE_INVERTERS,
     CONF_UPDATE_INTERVAL,
+    DEFAULT_APP_INFO_UPDATE_INTERVAL_SECONDS,
     DOMAIN,
     HASS_APP_INFO_COORDINATOR,
     HASS_CONFIG_COORDINATOR,
@@ -112,6 +114,71 @@ async def test_pending_dtu_reads_do_not_block_startup_and_cancel_on_unload(hass,
     assert cancelled == expected
     assert not entry._background_tasks
     assert all(c._shutdown_requested and c._unsub_refresh is None for c in coordinators)
+
+
+async def test_app_info_retry_schedule_and_recovery(hass):
+    """Exercise actual HA timers, the retry cap and recovery via Force Update."""
+    entry = MockConfigEntry(domain=DOMAIN, data={"host": "192.0.2.1"})
+    entry.add_to_hass(hass)
+    response = SimpleNamespace(
+        dtu_info=SimpleNamespace(dfs=0), dtu_serial_number="412100195308",
+        current_package=0, package_number=1, pv_info=[],
+    )
+    read = AsyncMock(side_effect=[None, TimeoutError(), None, None, None, response, None])
+    normal = timedelta(seconds=DEFAULT_APP_INFO_UPDATE_INTERVAL_SECONDS)
+    coordinator = HoymilesAppInfoUpdateCoordinator(
+        hass, SimpleNamespace(async_app_information_data=read), entry, normal
+    )
+    remove = coordinator.async_add_listener(lambda: None)
+
+    async def fire_after(seconds):
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=seconds))
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    try:
+        await coordinator.async_refresh()
+        for attempt, minutes in enumerate((5, 10, 20, 30, 30), start=1):
+            assert not coordinator.last_update_success
+            assert coordinator.update_interval == timedelta(minutes=minutes)
+            await fire_after(minutes * 60 - 2)
+            assert read.await_count == attempt
+            if attempt < 5:
+                await fire_after(minutes * 60 + 2)
+
+        await coordinator.async_request_refresh()
+        assert coordinator.last_update_success
+        assert coordinator.data is response
+        assert coordinator.update_interval == normal == timedelta(hours=2)
+        await fire_after(7198)
+        assert read.await_count == 6
+        await fire_after(7202)
+        assert read.await_count == 7
+        assert not coordinator.last_update_success
+        assert coordinator.update_interval == timedelta(minutes=5)
+    finally:
+        remove()
+        await entry._async_process_on_unload(hass)
+    await fire_after(302)
+    assert read.await_count == 7
+
+
+async def test_app_info_retry_does_not_enable_polling(hass):
+    """Manually refreshing a coordinator without a poll interval stays manual."""
+    entry = MockConfigEntry(domain=DOMAIN, data={"host": "192.0.2.1"})
+    entry.add_to_hass(hass)
+    coordinator = HoymilesAppInfoUpdateCoordinator(
+        hass, SimpleNamespace(async_app_information_data=AsyncMock(return_value=None)),
+        entry, None,
+    )
+    remove = coordinator.async_add_listener(lambda: None)
+    try:
+        await coordinator.async_refresh()
+        assert not coordinator.last_update_success
+        assert coordinator.update_interval is None
+        assert coordinator._unsub_refresh is None
+    finally:
+        remove()
+        await entry._async_process_on_unload(hass)
 
 
 @pytest.mark.parametrize("kind", ["config", "app", "storage"])

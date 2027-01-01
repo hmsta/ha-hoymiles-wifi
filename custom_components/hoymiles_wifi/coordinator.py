@@ -29,6 +29,7 @@ _LOGGER = logging.getLogger(__name__)
 PLATFORMS = [Platform.SENSOR, Platform.NUMBER, Platform.BINARY_SENSOR, Platform.BUTTON]
 SCHEDULE_TOLERANCE_SECONDS = 1.0
 REAL_DATA_PAGE_RETRIES = 3
+APP_INFO_RETRY_INTERVALS = tuple(timedelta(minutes=m) for m in (5, 10, 20, 30))
 
 
 class IncompleteRealDataError(Exception):
@@ -503,10 +504,38 @@ async def _async_complete_app_info(dtu: DTU, expected_serial: str | None):
 class HoymilesAppInfoUpdateCoordinator(HoymilesDataUpdateCoordinator):
     """App Info coordinator for Hoymiles integration."""
 
-    async def _async_update_data(self):
-        """Update data via library."""
-        _LOGGER.debug("Hoymiles data coordinator update")
+    def __init__(
+        self,
+        hass: homeassistant,
+        dtu: DTU,
+        config_entry: ConfigEntry,
+        update_interval: timedelta | None,
+    ) -> None:
+        """Keep the normal polling interval separate from this DTU's retries."""
+        super().__init__(hass, dtu, config_entry, update_interval)
+        self._normal_interval = update_interval
+        self._retry_index = 0
 
+    async def _async_update_data(self):
+        """Let Home Assistant schedule the next poll after each attempt."""
+        try:
+            response = await self._async_fetch_app_info()
+        except Exception:
+            if self._normal_interval is not None:
+                self.update_interval = min(
+                    self._normal_interval, APP_INFO_RETRY_INTERVALS[self._retry_index]
+                )
+                self._retry_index = min(
+                    self._retry_index + 1, len(APP_INFO_RETRY_INTERVALS) - 1
+                )
+            raise
+
+        self._retry_index = 0
+        self.update_interval = self._normal_interval
+        return response
+
+    async def _async_fetch_app_info(self):
+        """Read the complete inventory and process its diagnostics."""
         response = await _async_complete_app_info(
             self._dtu, self._config_entry.data.get(CONF_DTU_SERIAL_NUMBER)
         )
