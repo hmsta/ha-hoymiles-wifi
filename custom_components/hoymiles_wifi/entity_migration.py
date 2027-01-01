@@ -51,18 +51,34 @@ _INVERTER_BUTTON_UNIQUE_ID_PREFIXES = (
 
 def disable_port_lifetime_energy(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Apply the disabled default once to existing panel lifetime counters."""
+    _disable_matching_sensors(
+        hass, entry, r"(?:[0-9a-fA-F]+_port_\d+_pv_data|pv_data\[\d+\])\.energy_total"
+    )
+
+
+def disable_inverter_reactive_power(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Apply the disabled default once to single- and three-phase inverter sensors."""
+    _disable_matching_sensors(
+        hass,
+        entry,
+        r"(?:[0-9a-fA-F]+_(?:sgs|tgs)_data|(?:sgs|tgs)_data\[\d+\])\.reactive_power",
+    )
+
+
+def _disable_matching_sensors(
+    hass: HomeAssistant, entry: ConfigEntry, suffix_pattern: str
+) -> None:
+    """Match stable and legacy unique IDs even when users renamed entities."""
     registry = er.async_get(hass)
-    # Match stable serial/port IDs and legacy discovery indexes, even after renames.
-    counter_id = re.compile(
-        rf"hoymiles_{re.escape(entry.entry_id)}_"
-        r"(?:[0-9a-fA-F]+_port_\d+_pv_data|pv_data\[\d+\])\.energy_total"
+    unique_id_pattern = re.compile(
+        rf"hoymiles_{re.escape(entry.entry_id)}_{suffix_pattern}"
     )
     for entity in list(er.async_entries_for_config_entry(registry, entry.entry_id)):
         if (
             entity.domain == SENSOR_DOMAIN
             and entity.platform == DOMAIN
             and entity.disabled_by is None
-            and counter_id.fullmatch(entity.unique_id)
+            and unique_id_pattern.fullmatch(entity.unique_id)
         ):
             registry.async_update_entity(
                 entity.entity_id, disabled_by=er.RegistryEntryDisabler.INTEGRATION

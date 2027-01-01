@@ -197,6 +197,7 @@ HOYMILES_SENSORS = [
     HoymilesSensorEntityDescription(
         key="sgs_data[<inverter_count>].reactive_power",
         translation_key="ac_reactive_power",
+        entity_registry_enabled_default=False,
         native_unit_of_measurement=UnitOfReactivePower.VOLT_AMPERE_REACTIVE,
         device_class=SensorDeviceClass.REACTIVE_POWER,
         state_class=SensorStateClass.MEASUREMENT,
@@ -268,6 +269,7 @@ HOYMILES_SENSORS = [
     HoymilesSensorEntityDescription(
         key="tgs_data[<inverter_count>].reactive_power",
         translation_key="ac_reactive_power",
+        entity_registry_enabled_default=False,
         native_unit_of_measurement=UnitOfReactivePower.VOLT_AMPERE_REACTIVE,
         device_class=SensorDeviceClass.REACTIVE_POWER,
         state_class=SensorStateClass.MEASUREMENT,

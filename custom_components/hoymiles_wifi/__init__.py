@@ -60,6 +60,7 @@ from .coordinator import (
 )
 from .entity_migration import (
     async_migrate_entity_unique_ids,
+    disable_inverter_reactive_power,
     disable_port_lifetime_energy,
     migrate_meter_entity_registry_entries,
     remove_obsolete_link_status_entities,
@@ -686,6 +687,8 @@ async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) ->
 
     if version < (10, 2):
         disable_port_lifetime_energy(hass, config_entry)
+    if version < (10, 3):
+        disable_inverter_reactive_power(hass, config_entry)
 
     hass.config_entries.async_update_entry(
         config_entry, data=new, version=CONFIG_VERSION, minor_version=CONFIG_MINOR_VERSION
