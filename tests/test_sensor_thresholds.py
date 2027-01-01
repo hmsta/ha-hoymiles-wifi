@@ -1,0 +1,133 @@
+"""Reporting thresholds on live Hoymiles measurements."""
+
+from dataclasses import replace
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+from hoymiles_wifi.protobuf import RealDataNew_pb2
+
+from custom_components.hoymiles_wifi.const import CONF_DTU_SERIAL_NUMBER
+from custom_components.hoymiles_wifi.sensor import (
+    APP_INFO_SENSORS,
+    HOYMILES_SENSORS,
+    HoymilesDataSensorEntity,
+)
+
+SERIAL = "1421a01a4a58"
+
+
+def _sensor(group, field, initial):
+    """Use the real description and wire units, including the parent telemetry."""
+    data = RealDataNew_pb2.RealDataNewReqDTO()
+    parent = "sgs_data" if group == "pv_data" else group
+    inverter = getattr(data, parent).add(serial_number=int(SERIAL, 16), temperature=440)
+    row = inverter
+    port = None
+    if group == "pv_data":
+        port = 1
+        row = data.pv_data.add(
+            serial_number=int(SERIAL, 16), port_number=port, voltage=410, current=123
+        )
+    setattr(row, field, initial)
+    description = next(
+        d for d in HOYMILES_SENSORS
+        if d.key.startswith(group + "[") and d.key.endswith("]." + field)
+    )
+    coordinator = SimpleNamespace(
+        data=data, last_update_success=True, real_data_poll_successful=True
+    )
+    entity = HoymilesDataSensorEntity(
+        SimpleNamespace(entry_id="test", data={CONF_DTU_SERIAL_NUMBER: "4121a01953c8"}),
+        replace(description, key=f"{group}[0].{field}", serial_number=SERIAL, port_number=port),
+        coordinator,
+    )
+
+    def report(raw):
+        setattr(row, field, raw)
+        entity.update_state_value()
+        return entity.native_value
+
+    return entity, report
+
+
+@pytest.mark.parametrize(
+    ("field", "initial", "step", "scale"),
+    [("voltage", 432, 10, 0.1), ("current", 112, 25, 0.01), ("power", 1001, 100, 0.1)],
+)
+def test_panel_threshold_accumulates_and_accepts_exact_steps(field, initial, step, scale):
+    entity, report = _sensor("pv_data", field, initial)
+    assert entity.native_value == pytest.approx(initial * scale)
+    assert report(initial + 1) == pytest.approx(initial * scale)
+    assert report(initial + step - 1) == pytest.approx(initial * scale)
+    assert report(initial + step) == pytest.approx((initial + step) * scale)
+    assert report(initial + 1) == pytest.approx((initial + step) * scale)
+    assert report(initial) == pytest.approx(initial * scale)
+
+
+@pytest.mark.parametrize("group", ["sgs_data", "tgs_data"])
+def test_temperature_threshold_and_map_boundaries(group):
+    entity, report = _sensor(group, "temperature", 670)
+    assert entity.native_value == 67
+    assert report(689) == 67
+    assert report(690) == 69
+    for boundary in (700, 800):
+        assert report(boundary) == boundary / 10
+        assert report(boundary - 1) == pytest.approx((boundary - 1) / 10)
+        assert report(boundary + 1) == pytest.approx((boundary + 1) / 10)
+    assert report(781) == pytest.approx(78.1)
+
+
+@pytest.mark.parametrize("group", ["sgs_data", "tgs_data"])
+def test_signal_threshold_map_boundaries_and_signal_loss(group):
+    entity, report = _sensor(group, "modulation_index_signal", -85)
+    assert entity.native_value == -85
+    assert [report(v) for v in (-86, -87, -88, -86, -85)] == [-85, -85, -88, -88, -85]
+    for value in (-76, -75, -76, -98, -99, -98):
+        assert report(value) == value
+    assert report(0) is None
+    assert report(-97) == -97
+
+
+def test_small_power_changes_preserve_zero_confirmation_and_recovery():
+    entity, report = _sensor("pv_data", "power", 50)
+    assert report(0) == 5
+    assert entity.assumed_state
+    assert report(45) == 4.5
+    assert not entity.assumed_state
+    assert report(0) == 4.5
+    entity.coordinator.real_data_poll_successful = False
+    assert report(0) == 4.5
+    entity.coordinator.real_data_poll_successful = True
+    assert report(0) == 0
+    assert not entity.assumed_state
+    assert report(10) == 1
+
+
+def test_unchanged_value_still_reports_and_recovery_uses_latest_sample():
+    entity, report = _sensor("pv_data", "power", 500)
+    entity.async_write_ha_state = Mock()
+    entity.coordinator.data.pv_data[0].power = 505
+    entity._handle_coordinator_update()
+    entity.async_write_ha_state.assert_called_once_with()
+    assert entity.native_value == 50
+    entity.coordinator.last_update_success = False
+    entity._handle_coordinator_update()
+    entity.coordinator.last_update_success = True
+    assert report(510) == 51
+    snapshot = entity.coordinator.data
+    entity.coordinator.data = None
+    entity.update_state_value()
+    assert entity.native_value is None
+    entity.coordinator.data = snapshot
+    assert report(520) == 52
+
+
+def test_thresholds_are_limited_to_selected_real_data_sensors():
+    assert {d.key for d in (*HOYMILES_SENSORS, *APP_INFO_SENSORS) if d.minimum_change} == {
+        f"pv_data[<pv_count>].{field}" for field in ("voltage", "current", "power")
+    } | {
+        f"{group}[<inverter_count>].{field}"
+        for group in ("sgs_data", "tgs_data")
+        for field in ("temperature", "modulation_index_signal")
+    }

@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 from enum import Enum
 import logging
+from math import isclose
 import re
 
 from homeassistant.components.sensor import (
@@ -110,6 +111,7 @@ class HoymilesSensorEntityDescription(
     """Describes Hoymiles data sensor entity."""
 
     conversion_factor: float = None
+    minimum_change: float = 0
     reset_at_midnight: bool = False
     version_translation_function: str = None
     version_prefix: str = None
@@ -235,6 +237,7 @@ HOYMILES_SENSORS = [
     HoymilesSensorEntityDescription(
         key="sgs_data[<inverter_count>].temperature",
         translation_key="inverter_temperature",
+        minimum_change=2,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         device_class=SensorDeviceClass.TEMPERATURE,
         state_class=SensorStateClass.MEASUREMENT,
@@ -243,6 +246,7 @@ HOYMILES_SENSORS = [
     HoymilesSensorEntityDescription(
         key="sgs_data[<inverter_count>].modulation_index_signal",
         translation_key="signal_strength",
+        minimum_change=3,
         native_unit_of_measurement=SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
         device_class=SensorDeviceClass.SIGNAL_STRENGTH,
         state_class=SensorStateClass.MEASUREMENT,
@@ -360,6 +364,7 @@ HOYMILES_SENSORS = [
     HoymilesSensorEntityDescription(
         key="tgs_data[<inverter_count>].temperature",
         translation_key="inverter_temperature",
+        minimum_change=2,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         device_class=SensorDeviceClass.TEMPERATURE,
         state_class=SensorStateClass.MEASUREMENT,
@@ -368,6 +373,7 @@ HOYMILES_SENSORS = [
     HoymilesSensorEntityDescription(
         key="tgs_data[<inverter_count>].modulation_index_signal",
         translation_key="signal_strength",
+        minimum_change=3,
         native_unit_of_measurement=SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
         device_class=SensorDeviceClass.SIGNAL_STRENGTH,
         state_class=SensorStateClass.MEASUREMENT,
@@ -381,6 +387,7 @@ HOYMILES_SENSORS = [
     HoymilesSensorEntityDescription(
         key="pv_data[<pv_count>].voltage",
         translation_key="port_dc_voltage",
+        minimum_change=1,
         native_unit_of_measurement=UnitOfElectricPotential.VOLT,
         device_class=SensorDeviceClass.VOLTAGE,
         state_class=SensorStateClass.MEASUREMENT,
@@ -389,6 +396,7 @@ HOYMILES_SENSORS = [
     HoymilesSensorEntityDescription(
         key="pv_data[<pv_count>].current",
         translation_key="port_dc_current",
+        minimum_change=0.25,
         native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
         device_class=SensorDeviceClass.CURRENT,
         state_class=SensorStateClass.MEASUREMENT,
@@ -397,6 +405,7 @@ HOYMILES_SENSORS = [
     HoymilesSensorEntityDescription(
         key="pv_data[<pv_count>].power",
         translation_key="port_dc_power",
+        minimum_change=10,
         native_unit_of_measurement=UnitOfPower.WATT,
         device_class=SensorDeviceClass.POWER,
         state_class=SensorStateClass.MEASUREMENT,
@@ -1634,6 +1643,7 @@ class HoymilesDataSensorEntity(HoymilesCoordinatorEntity, RestoreSensor):
         self._last_update_state = None
         self._zero_confirmation_pending = False
         self._zero_value_retained = False
+        self._last_report_available = False
 
         self.update_state_value()
 
@@ -1765,6 +1775,41 @@ class HoymilesDataSensorEntity(HoymilesCoordinatorEntity, RestoreSensor):
         self._zero_value_retained = True
         return previous_value
 
+    def _apply_reporting_threshold(self, value, was_retained: bool):
+        """Compare with the last reported value, keeping state and map transitions."""
+        previous = self._native_value
+        was_available = self._last_report_available
+        self._last_report_available = getattr(
+            self.coordinator, "last_update_success", True
+        )
+        if (
+            not was_available
+            or not self._last_report_available
+            or was_retained
+            or self._zero_value_retained
+            or previous in (None, 0)
+            or value in (None, 0)
+        ):
+            return value
+
+        step = self.entity_description.minimum_change
+        delta = abs(value - previous)
+        # Conversion from tenths/hundredths can put an exact step just below it.
+        if delta >= step or isclose(delta, step):
+            return value
+
+        if self.entity_description.device_class == SensorDeviceClass.TEMPERATURE:
+            if (previous >= 70) != (value >= 70) or (previous >= 80) != (value >= 80):
+                return value
+        elif self.entity_description.device_class == SensorDeviceClass.SIGNAL_STRENGTH:
+            if (
+                previous >= 0 or value >= 0
+                or (previous >= -75) != (value >= -75)
+                or (previous <= -99) != (value <= -99)
+            ):
+                return value
+        return previous
+
     def update_state_value(self):
         """Update the state value of the sensor based on the coordinator data."""
         self._profile_attributes = None
@@ -1851,9 +1896,14 @@ class HoymilesDataSensorEntity(HoymilesCoordinatorEntity, RestoreSensor):
         if new_native_value is not None and self._conversion_factor is not None:
             new_native_value *= self._conversion_factor
 
+        was_retained = self._zero_value_retained
         new_native_value = self._confirm_zero_across_successful_polls(
             new_native_value
         )
+        if self.entity_description.minimum_change:
+            new_native_value = self._apply_reporting_threshold(
+                new_native_value, was_retained
+            )
 
         if (
             new_native_value is not None

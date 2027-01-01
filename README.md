@@ -39,6 +39,20 @@ The meter device is shown as a standalone Hoymiles device, not as a child of one
 
 If the meter should be moved to another DTU, remove the meter device from the current DTU entry in Home Assistant first. The integration removes that meter from the stored config entry data, allowing another DTU to claim it during reconfigure.
 
+### Inverter and panel reporting thresholds
+
+Each DTU poll still reports to Home Assistant. For the following sensors, small changes hold the previous value until the difference from the last reported value reaches the threshold in either direction. This affects live readings, automations and history.
+
+| Measurement | Minimum change | Always report |
+| --- | ---: | --- |
+| Panel DC voltage | 1 V | |
+| Panel DC current | 0.25 A | |
+| Panel DC power | 10 W | |
+| Inverter temperature | 2 °C | Entering or leaving the ranges below 70 °C, 70 to below 80 °C, and 80 °C or above |
+| Inverter signal strength | 3 dB | Entering or leaving the ranges at or above −75 dBm and at or below −99 dBm |
+
+First readings, confirmed changes to or from zero, missing data and recovery bypass the thresholds. The existing zero confirmation still runs on each sample. The signal boundaries are fixed in the integration and independent of individual layout card settings. Panel daily energy, grid voltage, AC readings, DTU Wi-Fi signal and meter readings retain their original resolution.
+
 ### Real-Data Startup Staggering
 
 At Home Assistant startup or integration reload, every DTU is polled once immediately to populate its real-data sensors. The former `Startup cooldown (seconds)` option has been removed; previously saved cooldown values are ignored.
