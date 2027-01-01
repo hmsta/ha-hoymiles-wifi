@@ -65,6 +65,22 @@ def test_panel_threshold_accumulates_and_accepts_exact_steps(field, initial, ste
     assert report(initial) == pytest.approx(initial * scale)
 
 
+def test_panel_power_crosses_map_boundary_in_both_directions():
+    """The map treats exactly 10 W as on, even for a 0.1 W change."""
+    _, report = _sensor("pv_data", "power", 99)
+    assert report(100) == 10
+    assert report(101) == 10
+    assert report(99) == pytest.approx(9.9)
+    assert report(98) == pytest.approx(9.9)
+
+
+def test_panel_power_drops_below_map_boundary_at_sunset():
+    """Replay the fall from 11.1 W without keeping the panel lit until 0.5 W."""
+    _, report = _sensor("pv_data", "power", 111)
+    for raw in (91, 62, 44, 28, 12, 5):
+        assert report(raw) == pytest.approx(9.1)
+
+
 @pytest.mark.parametrize("group", ["sgs_data", "tgs_data"])
 def test_temperature_threshold_and_map_boundaries(group):
     entity, report = _sensor(group, "temperature", 670)

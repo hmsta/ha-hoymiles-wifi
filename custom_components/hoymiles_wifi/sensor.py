@@ -1799,7 +1799,13 @@ class HoymilesDataSensorEntity(HoymilesCoordinatorEntity, RestoreSensor):
         if delta >= step or isclose(delta, step):
             return value
 
-        if self.entity_description.device_class == SensorDeviceClass.TEMPERATURE:
+        if (
+            self.entity_description.device_class == SensorDeviceClass.POWER
+            and self.entity_description.port_number is not None
+        ):
+            if (previous >= 10) != (value >= 10):
+                return value
+        elif self.entity_description.device_class == SensorDeviceClass.TEMPERATURE:
             if (previous >= 70) != (value >= 70) or (previous >= 80) != (value >= 80):
                 return value
         elif self.entity_description.device_class == SensorDeviceClass.SIGNAL_STRENGTH:

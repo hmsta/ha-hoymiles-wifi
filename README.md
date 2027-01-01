@@ -47,11 +47,11 @@ Each DTU poll still reports to Home Assistant. For the following sensors, small 
 | --- | ---: | --- |
 | Panel DC voltage | 1 V | |
 | Panel DC current | 0.25 A | |
-| Panel DC power | 10 W | |
+| Panel DC power | 10 W | Rising to 10 W or above, or falling below 10 W |
 | Inverter temperature | 2 °C | Entering or leaving the ranges below 70 °C, 70 to below 80 °C, and 80 °C or above |
 | Inverter signal strength | 3 dB | Entering or leaving the ranges at or above −75 dBm and at or below −99 dBm |
 
-First readings, confirmed changes to or from zero, missing data and recovery bypass the thresholds. The existing zero confirmation still runs on each sample. The signal boundaries are fixed in the integration and independent of individual layout card settings. Panel daily energy, grid voltage, AC readings, DTU Wi-Fi signal and meter readings retain their original resolution.
+First readings, confirmed changes to or from zero, missing data and recovery bypass the thresholds. The existing zero confirmation still runs on each sample. The power and signal boundaries are fixed in the integration and independent of individual layout card settings. Panel daily energy, grid voltage, AC readings, DTU Wi-Fi signal and meter readings retain their original resolution.
 
 ### Optional panel lifetime energy
 
