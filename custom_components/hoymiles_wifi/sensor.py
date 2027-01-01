@@ -72,6 +72,15 @@ from .layout_metadata import (
 _LOGGER = logging.getLogger(__name__)
 
 _MISSING = object()
+_GRID_VOLTAGE_FIELDS = (
+    "voltage",
+    "voltage_line_AB",
+    "voltage_line_BC",
+    "voltage_line_CA",
+    "voltage_phase_A",
+    "voltage_phase_B",
+    "voltage_phase_C",
+)
 INVERTER_LIVE_FIELDS = (
     "active_power",
     "current",
@@ -82,15 +91,16 @@ INVERTER_LIVE_FIELDS = (
     "power_factor",
     "reactive_power",
     "temperature",
-    "voltage",
-    "voltage_line_AB",
-    "voltage_line_BC",
-    "voltage_line_CA",
-    "voltage_phase_A",
-    "voltage_phase_B",
-    "voltage_phase_C",
+    *_GRID_VOLTAGE_FIELDS,
 )
 PV_LIVE_FIELDS = ("current", "power", "voltage")
+
+
+def _has_grid_voltage(inverter) -> bool:
+    """Check for at least 10 V on any AC input in the raw decivolt telemetry."""
+    return any(
+        (getattr(inverter, field, 0) or 0) >= 100 for field in _GRID_VOLTAGE_FIELDS
+    )
 
 
 class ConversionAction(Enum):
@@ -222,6 +232,7 @@ HOYMILES_SENSORS = [
     HoymilesSensorEntityDescription(
         key="sgs_data[<inverter_count>].frequency",
         translation_key="grid_frequency",
+        minimum_change=0.1,
         native_unit_of_measurement=UnitOfFrequency.HERTZ,
         device_class=SensorDeviceClass.FREQUENCY,
         state_class=SensorStateClass.MEASUREMENT,
@@ -326,6 +337,7 @@ HOYMILES_SENSORS = [
     HoymilesSensorEntityDescription(
         key="tgs_data[<inverter_count>].frequency",
         translation_key="grid_frequency",
+        minimum_change=0.1,
         native_unit_of_measurement=UnitOfFrequency.HERTZ,
         device_class=SensorDeviceClass.FREQUENCY,
         state_class=SensorStateClass.MEASUREMENT,
@@ -1779,7 +1791,7 @@ class HoymilesDataSensorEntity(HoymilesCoordinatorEntity, RestoreSensor):
         return previous_value
 
     def _apply_reporting_threshold(self, value, was_retained: bool):
-        """Compare with the last reported value, keeping state and map transitions."""
+        """Compare with the last reported value, preserving important transitions."""
         previous = self._native_value
         was_available = self._last_report_available
         self._last_report_available = getattr(
@@ -1806,6 +1818,12 @@ class HoymilesDataSensorEntity(HoymilesCoordinatorEntity, RestoreSensor):
             and self.entity_description.port_number is not None
         ):
             if (previous >= 10) != (value >= 10):
+                return value
+        elif self.entity_description.device_class == SensorDeviceClass.FREQUENCY:
+            if (
+                (previous < 49.50) != (value < 49.50)
+                or (previous > 50.50) != (value > 50.50)
+            ):
                 return value
         elif self.entity_description.device_class == SensorDeviceClass.TEMPERATURE:
             if (previous >= 70) != (value >= 70) or (previous >= 80) != (value >= 80):
@@ -1854,9 +1872,12 @@ class HoymilesDataSensorEntity(HoymilesCoordinatorEntity, RestoreSensor):
                     if (
                         attribute_name in ("sgs_data", "tgs_data")
                         and nested_attribute in INVERTER_LIVE_FIELDS
-                        and not self._inverter_live_data_available(serial_matched_item)
                     ):
-                        new_native_value = None
+                        if not self._inverter_live_data_available(serial_matched_item) or (
+                            nested_attribute == "frequency"
+                            and not _has_grid_voltage(serial_matched_item)
+                        ):
+                            new_native_value = None
                     elif (
                         attribute_name == "pv_data"
                         and nested_attribute in PV_LIVE_FIELDS

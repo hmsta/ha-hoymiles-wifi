@@ -48,10 +48,13 @@ Each DTU poll still reports to Home Assistant. For the following sensors, small 
 | Panel DC voltage | 1 V | |
 | Panel DC current | 0.25 A | |
 | Panel DC power | 10 W | Rising to 10 W or above, or falling below 10 W |
+| Inverter grid frequency | 0.10 Hz | Dropping below 49.50 Hz, rising above 50.50 Hz, or returning to the inclusive range |
 | Inverter temperature | 2 °C | Entering or leaving the ranges below 70 °C, 70 to below 80 °C, and 80 °C or above |
 | Inverter signal strength | 3 dB | Entering or leaving the ranges at or above −75 dBm and at or below −99 dBm |
 
 First readings, confirmed changes to or from zero, missing data and recovery bypass the thresholds. The existing zero confirmation still runs on each sample. The power and signal boundaries are fixed in the integration and independent of individual layout card settings. Panel daily energy, grid voltage, AC readings, DTU Wi-Fi signal and meter readings retain their original resolution.
+
+Grid frequency reads as unknown when the inverter reports less than 10 V AC. On three-phase inverters, any phase or line voltage of at least 10 V counts as grid present. The first valid frequency after recovery is reported immediately at the original 0.01 Hz resolution.
 
 ### Optional panel lifetime energy and inverter reactive power
 

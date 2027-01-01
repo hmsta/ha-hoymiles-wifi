@@ -1094,6 +1094,8 @@ def test_empty_inverter_telemetry_with_rssi_and_recovery(
         modulation_index_signal=-97,
         link_status=1,
     )
+    grid_field = "voltage" if inverter_field == "sgs_data" else "voltage_phase_A"
+    setattr(inverter, grid_field, 2300)
     pv = response.pv_data.add(
         serial_number=serial,
         port_number=3,
@@ -1144,6 +1146,7 @@ def test_empty_inverter_telemetry_with_rssi_and_recovery(
         assert energy.native_value == 123458
 
     inverter.active_power = 6528
+    setattr(inverter, grid_field, 2300)
     inverter.frequency = 4998
     inverter.temperature = 478
     inverter.link_status = 1

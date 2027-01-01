@@ -17,11 +17,15 @@ from custom_components.hoymiles_wifi.sensor import (
 SERIAL = "1421a01a4a58"
 
 
-def _sensor(group, field, initial):
+def _sensor(group, field, initial, *, grid_voltage=2300):
     """Use the real description and wire units, including the parent telemetry."""
     data = RealDataNew_pb2.RealDataNewReqDTO()
     parent = "sgs_data" if group == "pv_data" else group
     inverter = getattr(data, parent).add(serial_number=int(SERIAL, 16), temperature=440)
+    if parent == "sgs_data":
+        inverter.voltage = grid_voltage
+    else:
+        inverter.voltage_phase_A = grid_voltage
     row = inverter
     port = None
     if group == "pv_data":
@@ -79,6 +83,44 @@ def test_panel_power_drops_below_map_boundary_at_sunset():
     _, report = _sensor("pv_data", "power", 111)
     for raw in (91, 62, 44, 28, 12, 5):
         assert report(raw) == pytest.approx(9.1)
+
+
+@pytest.mark.parametrize("group", ["sgs_data", "tgs_data"])
+def test_frequency_threshold_and_excursions(group):
+    """Hold small changes, but report entering and leaving either excursion."""
+    entity, report = _sensor(group, "frequency", 5001)
+    assert entity.native_value == pytest.approx(50.01)
+    assert report(5010) == pytest.approx(50.01)
+    assert report(5011) == pytest.approx(50.11)
+    assert report(5001) == pytest.approx(50.01)
+    for raw in (4950, 4949, 4950, 5050, 5051, 5050):
+        assert report(raw) == pytest.approx(raw / 100)
+
+
+@pytest.mark.parametrize(
+    ("group", "voltage_field"),
+    [
+        ("sgs_data", "voltage"),
+        ("tgs_data", "voltage_phase_C"),
+        ("tgs_data", "voltage_line_BC"),
+    ],
+)
+def test_frequency_requires_grid_and_recovers_at_ten_volts(group, voltage_field):
+    """Use this inverter's raw grid reading even if its voltage sensor holds a zero."""
+    entity, report = _sensor(group, "frequency", 4004, grid_voltage=6)
+    inverter = getattr(entity.coordinator.data, group)[0]
+    assert entity.native_value is None
+    assert report(5000) is None
+    setattr(inverter, voltage_field, 100)
+    assert report(5000) == 50
+    setattr(inverter, voltage_field, 99)
+    assert report(5001) is None
+    setattr(inverter, voltage_field, 0)
+    assert report(0) is None
+    assert not entity.assumed_state
+    setattr(inverter, voltage_field, 2300)
+    assert report(5002) == pytest.approx(50.02)
+    assert report(5003) == pytest.approx(50.02)
 
 
 @pytest.mark.parametrize("group", ["sgs_data", "tgs_data"])
@@ -145,5 +187,5 @@ def test_thresholds_are_limited_to_selected_real_data_sensors():
     } | {
         f"{group}[<inverter_count>].{field}"
         for group in ("sgs_data", "tgs_data")
-        for field in ("temperature", "modulation_index_signal")
+        for field in ("temperature", "modulation_index_signal", "frequency")
     }
