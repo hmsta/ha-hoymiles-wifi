@@ -859,6 +859,65 @@ def test_pv_sensor_reads_real_data_by_serial_and_port_not_stored_index() -> None
     assert entity.native_value == 1681
 
 
+def test_sensor_lookups_share_one_scan_per_response() -> None:
+    """Panel and parent lookups share an index, even across different sensors."""
+
+    class CountedRows(list):
+        scans = 0
+
+        def __iter__(self):
+            self.scans += 1
+            return super().__iter__()
+
+    serial = "1421a01a53da"
+    raw = int(serial, 16)
+    entry = _entry("entry-a", "4121a01953c8")
+    inverters = CountedRows([SimpleNamespace(serial_number=raw, temperature=470)])
+    panels = CountedRows(
+        [
+            SimpleNamespace(serial_number=raw, port_number=2, power=123, voltage=350),
+            SimpleNamespace(serial_number=serial, port_number=2, power=999, voltage=999),
+        ]
+    )
+    coordinator = SimpleNamespace(
+        data=SimpleNamespace(sgs_data=inverters, pv_data=panels)
+    )
+
+    def sensor(key, sn, port=None):
+        return HoymilesDataSensorEntity(
+            entry,
+            HoymilesSensorEntityDescription(key=key, serial_number=sn, port_number=port),
+            coordinator,
+        )
+
+    power = sensor("pv_data[0].power", serial.upper(), 2)
+    voltage = sensor("pv_data[0].voltage", serial, 2)
+    temperature = sensor("sgs_data[0].temperature", str(raw))
+    assert power.native_value == 123  # The first duplicate wins.
+    assert voltage.native_value == 350
+    assert temperature.native_value == 470
+    assert panels.scans == inverters.scans == 1
+
+    # The new snapshot has the same size but a different port and row order.
+    replacement = CountedRows(
+        [
+            SimpleNamespace(serial_number=serial, port_number=1, power=321, voltage=350),
+            SimpleNamespace(serial_number=serial, port_number=2, power=456, voltage=340),
+        ]
+    )
+    coordinator.data = SimpleNamespace(sgs_data=inverters, pv_data=replacement)
+    power.update_state_value()
+    voltage.update_state_value()
+    assert power.native_value == 456
+    assert voltage.native_value == 340
+    assert replacement.scans == 1
+    assert inverters.scans == 2
+
+    coordinator.data = SimpleNamespace(sgs_data=inverters, pv_data=replacement[:1])
+    power.update_state_value()
+    assert power.native_value is None
+
+
 def _pv_power_entity_for_zero_confirmation():
     """Build a live PV power entity for zero-confirmation tests."""
     serial_number = 22134652556250

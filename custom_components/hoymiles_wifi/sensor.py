@@ -1585,6 +1585,33 @@ def get_sensors_for_hybrid_inverter_description(
     return sensors
 
 
+_SERIAL_FIELDS = {
+    "sgs_data": "serial_number",
+    "tgs_data": "serial_number",
+    "pv_data": "serial_number",
+    "pv_info": "pv_serial_number",
+}
+
+
+class _SensorRowIndex:
+    """Index the rows of one complete or merged DTU response."""
+
+    def __init__(self, response) -> None:
+        self.response = response
+        self.rows: dict[tuple[str, str, int | None], object] = {}
+        for name, serial_field in _SERIAL_FIELDS.items():
+            for row in getattr(response, name, ()):
+                raw = getattr(row, serial_field, None)
+                if raw is None:
+                    continue
+                port = getattr(row, "port_number", None) if name == "pv_data" else None
+                # Keep the first match for both literal and hex serials, as in a scan.
+                self.rows.setdefault((name, str(raw).lower(), port), row)
+                if isinstance(raw, int):
+                    serial = generate_inverter_serial_number(raw).lower()
+                    self.rows.setdefault((name, serial, port), row)
+
+
 class HoymilesDataSensorEntity(HoymilesCoordinatorEntity, RestoreSensor):
     """Represents a sensor entity for Hoymiles data."""
 
@@ -1646,45 +1673,20 @@ class HoymilesDataSensorEntity(HoymilesCoordinatorEntity, RestoreSensor):
             "port_number": self.entity_description.port_number,
         }
 
-    @staticmethod
-    def _serial_matches(raw_serial_number, expected_serial_number: str) -> bool:
-        """Return if a raw decimal serial matches the configured hex serial."""
-        if raw_serial_number is None or expected_serial_number is None:
-            return False
-
-        expected_serial_number = str(expected_serial_number).lower()
-        candidates = {str(raw_serial_number).lower()}
-
-        for candidate in (raw_serial_number, str(raw_serial_number)):
-            try:
-                candidates.add(generate_inverter_serial_number(candidate).lower())
-            except (TypeError, ValueError):
-                pass
-
-        return expected_serial_number in candidates
-
-    def _serial_matched_list_item(self, attribute_name: str, attribute: list):
-        """Return the raw data item that belongs to this entity's device serial."""
-        if attribute_name not in ("sgs_data", "tgs_data", "pv_data", "pv_info"):
-            return _MISSING
-
+    def _serial_matched_list_item(self, attribute_name: str):
+        """Share one index across all sensor lookups for this coordinator snapshot."""
         serial_number = self.entity_description.serial_number
-        if serial_number is None:
+        if serial_number is None or attribute_name not in _SERIAL_FIELDS:
             return _MISSING
 
-        serial_field = "pv_serial_number" if attribute_name == "pv_info" else "serial_number"
-        for item in attribute:
-            if not self._serial_matches(getattr(item, serial_field, None), serial_number):
-                continue
-
-            if attribute_name == "pv_data" and getattr(
-                item, "port_number", None
-            ) != self.entity_description.port_number:
-                continue
-
-            return item
-
-        return None
+        response = self.coordinator.data
+        index = getattr(self.coordinator, "_sensor_row_index", None)
+        if index is None or index.response is not response:
+            index = self.coordinator._sensor_row_index = _SensorRowIndex(response)
+        port = (
+            self.entity_description.port_number if attribute_name == "pv_data" else None
+        )
+        return index.rows.get((attribute_name, str(serial_number).lower(), port))
 
     @staticmethod
     def _has_non_default_value(item, field_name: str) -> bool:
@@ -1710,10 +1712,7 @@ class HoymilesDataSensorEntity(HoymilesCoordinatorEntity, RestoreSensor):
     def _parent_inverter_live_data_available(self) -> bool:
         """Return if the parent inverter currently has live telemetry."""
         for attribute_name in ("sgs_data", "tgs_data"):
-            inverter_item = self._serial_matched_list_item(
-                attribute_name,
-                getattr(self.coordinator.data, attribute_name, []),
-            )
+            inverter_item = self._serial_matched_list_item(attribute_name)
             if self._inverter_live_data_available(inverter_item):
                 return True
 
@@ -1722,10 +1721,7 @@ class HoymilesDataSensorEntity(HoymilesCoordinatorEntity, RestoreSensor):
     def _parent_inverter_reports_offline(self) -> bool:
         """Return if the parent inverter explicitly reports a broken RF link."""
         for attribute_name in ("sgs_data", "tgs_data"):
-            inverter_item = self._serial_matched_list_item(
-                attribute_name,
-                getattr(self.coordinator.data, attribute_name, []),
-            )
+            inverter_item = self._serial_matched_list_item(attribute_name)
             if inverter_item is None or inverter_item is _MISSING:
                 continue
             if (
@@ -1779,20 +1775,14 @@ class HoymilesDataSensorEntity(HoymilesCoordinatorEntity, RestoreSensor):
         ):
             new_native_value = None
         elif "[" in self._attribute_name and "]" in self._attribute_name:
-            # Extracting the list index and attribute dynamically
             attribute_name, index = self._attribute_name.split("[")
-            index = int(index.split("]")[0])
             nested_attribute = (
                 self._attribute_name.split("].")[1]
                 if "]." in self._attribute_name
                 else None
             )
 
-            attribute_name = attribute_name.split("[")[0]
-            attribute = getattr(self.coordinator.data, attribute_name, [])
-            serial_matched_item = self._serial_matched_list_item(
-                attribute_name, attribute
-            )
+            serial_matched_item = self._serial_matched_list_item(attribute_name)
 
             if serial_matched_item is not _MISSING:
                 if serial_matched_item is None:
@@ -1833,13 +1823,13 @@ class HoymilesDataSensorEntity(HoymilesCoordinatorEntity, RestoreSensor):
                         new_native_value = None
                 else:
                     new_native_value = serial_matched_item
-            elif index < len(attribute):
-                if nested_attribute is not None:
-                    new_native_value = getattr(attribute[index], nested_attribute, None)
-                else:
-                    new_native_value = attribute[index]
             else:
-                new_native_value = None
+                # Only descriptions without a serial lookup use the discovery index.
+                attribute = getattr(self.coordinator.data, attribute_name, [])
+                index = int(index.split("]")[0])
+                new_native_value = attribute[index] if index < len(attribute) else None
+                if nested_attribute is not None:
+                    new_native_value = getattr(new_native_value, nested_attribute, None)
         elif "." in self._attribute_name:
             attribute_parts = self._attribute_name.split(".")
             attribute = self.coordinator.data
