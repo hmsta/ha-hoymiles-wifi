@@ -651,7 +651,10 @@ def test_daily_energy_keeps_same_day_max_but_can_reset_to_zero() -> None:
 
     entity.reset_sensor_value()
 
-    assert entity.native_value == 0.0
+    # HA compares serialized states, so 0.0 and 0 produce separate records.
+    assert str(entity.native_value) == "0"
+    entity.update_state_value()
+    assert str(entity.native_value) == "0"
     assert entity.assumed_state is False
 
 
@@ -699,6 +702,12 @@ def test_port_daily_energy_keeps_same_day_max_without_explicit_force_flag() -> N
 
     assert entity._native_value == 1530
     assert entity.native_value == 1530
+
+    entity.reset_sensor_value()
+    assert str(entity.native_value) == "0"
+    entity.update_state_value()
+    assert str(entity.native_value) == "0"
+    assert entity.assumed_state is False
 
 
 def test_total_energy_still_protects_against_zero_payload() -> None:

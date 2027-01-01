@@ -1933,7 +1933,8 @@ class HoymilesEnergySensorEntity(HoymilesDataSensorEntity, RestoreSensor):
 
     def reset_sensor_value(self):
         """Reset the sensor value."""
-        self._native_value = 0.0
+        # Match the integer Wh reported by the next poll to avoid a "0.0" → "0" change.
+        self._native_value = 0
         self._last_known_value = 0
         self._last_successful_update = datetime.now()
         self._last_update_state = datetime.now()
@@ -1950,7 +1951,7 @@ class HoymilesEnergySensorEntity(HoymilesDataSensorEntity, RestoreSensor):
         # For an energy sensor a value of 0 would mess up long term stats because of how total_increasing works
         if super_native_value == 0.0:
             if self.entity_description.reset_at_midnight:
-                self._last_known_value = 0.0
+                self._last_known_value = super_native_value
                 self._assumed_state = False
                 return super_native_value
 
